@@ -134,12 +134,18 @@ export async function fetchOvertureNearby(origin, radiusMeters, limit = 120) {
     })
   );
 
+const STUB_NAME_RE = /^(?:台北|新北|大安|信義|台中|高雄)?[\u4e00-\u9fff]{1,2}店$/;
+
   const hits = [];
   for (const arr of tiles) {
     for (const row of arr) {
       const [id, rawName, cat, tax, lat, lng, address = '', phone = '', website = '', realPhoto = ''] = row;
+      const trimmedName = String(rawName || '').trim();
+      if (trimmedName.length <= 1 || STUB_NAME_RE.test(trimmedName)) continue;
       const rawCat = `${cat || ''} ${tax || ''}`.toLowerCase();
       if (EXCLUDED_OVERTURE_CATS.some((ex) => rawCat.includes(ex))) continue;
+      const nameLow = trimmedName.toLowerCase();
+      if (rawCat.includes('food_and_beverage_store') && (nameLow.includes('wine') || nameLow.includes('cellar') || nameLow.includes('酒窖') || nameLow.includes('酒專'))) continue;
       const dist = haversineMeters(origin.lat, origin.lng, lat, lng);
       if (dist > radiusMeters) continue;
       const mappedCat = mapOvertureCategoryZh(rawName, cat, tax);
