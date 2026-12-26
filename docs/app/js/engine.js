@@ -129,18 +129,24 @@ export function nearestPresetAreas(origin, limit = 6) {
 // --- Chain Brand Catalog ---
 let cachedBrands = [];
 
+const LIVE_BRANDS_URL = 'https://corner-ming.github.io/ele-overture-data/logos/brands.json';
+
 export async function loadChainBrands() {
   if (cachedBrands.length) return cachedBrands;
-  try {
-    const resp = await fetch('./data/brands.json');
-    if (!resp.ok) return [];
-    const raw = await resp.json();
-    cachedBrands = raw.map(([id, keywords, monogram, bg, fg, logoUrl]) => ({
-      id, keywords, monogram, bg, fg, logoUrl: logoUrl || null
-    }));
-  } catch {
-    cachedBrands = [];
+  for (const url of [LIVE_BRANDS_URL, './data/brands.json']) {
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) continue;
+      const raw = await resp.json();
+      if (Array.isArray(raw) && raw.length > 0) {
+        cachedBrands = raw.map(([id, keywords, monogram, bg, fg, logoUrl]) => ({
+          id, keywords, monogram, bg, fg, logoUrl: logoUrl || null
+        }));
+        return cachedBrands;
+      }
+    } catch { /* fallback to local snapshot */ }
   }
+  cachedBrands = [];
   return cachedBrands;
 }
 
@@ -327,6 +333,36 @@ export function matchesCategory(r, category) {
 const PRIOR_REVIEWS = 30.0;
 const PRIOR_MEAN_RATING = 4.0;
 
+function resolvedPriceRangeNtd(r) {
+  if (r.estimatedMinNtd != null && r.estimatedMaxNtd != null && r.estimatedMaxNtd >= r.estimatedMinNtd) {
+    return [r.estimatedMinNtd, r.estimatedMaxNtd];
+  }
+  if (r.estimatedMinNtd != null) return [r.estimatedMinNtd, r.estimatedMinNtd + 150];
+  if (r.estimatedMaxNtd != null) return [0, r.estimatedMaxNtd];
+  if (r.priceLevel === 1) return [40, 200];
+  if (r.priceLevel === 2) return [100, 450];
+  if (r.priceLevel === 3) return [350, 900];
+  if (r.priceLevel === 4) return [750, 1800];
+  return null;
+}
+
+function isBudgetUnlimited(filter) {
+  return (filter.minBudgetNtd ?? 0) <= 0 && (filter.maxBudgetNtd ?? 1500) >= 1500;
+}
+
+function computeBudgetScore(r, filter) {
+  if (isBudgetUnlimited(filter)) return 85;
+  const range = resolvedPriceRangeNtd(r);
+  if (!range) return 60;
+  const uMin = filter.minBudgetNtd ?? 0;
+  const uMax = (filter.maxBudgetNtd ?? 1500) >= 1500 ? Number.MAX_SAFE_INTEGER : filter.maxBudgetNtd;
+  const overlaps = range[1] >= uMin && range[0] <= uMax;
+  if (overlaps) return 96;
+  const gap = Math.min(Math.abs(range[1] - uMin), uMax === Number.MAX_SAFE_INTEGER ? Infinity : Math.abs(range[0] - uMax));
+  if (gap <= 100) return 60;
+  return 25;
+}
+
 export function scoreRestaurant(r, filter, fuzzyDelta = 0, relativeMinTravel = null) {
   const preset = SORT_PRESETS[filter.sortPreset] || SORT_PRESETS.WEIGHTED;
   const w = preset.weights;
@@ -353,7 +389,7 @@ export function scoreRestaurant(r, filter, fuzzyDelta = 0, relativeMinTravel = n
     ? Math.max(10, Math.min(100, (Math.log(r.reviewCount + 1) / Math.log(2000)) * 100))
     : 42;
 
-  const budgetScore = 82;
+  const budgetScore = computeBudgetScore(r, filter);
 
   const availabilityScore = r.openStatus === 'OPEN' ? 100
     : r.openStatus === 'CLOSING_SOON' ? ((r.minutesUntilClose ?? 20) <= 15 ? 55 : 72)
@@ -401,6 +437,20 @@ export function filterAndRank(raw, filter, skippedIds = new Set(), ignoreTravelL
         r.openStatus === 'UNKNOWN' ||
         (r.openStatus === 'OPENING_SOON' && filter.fuzzyEnabled && (r.minutesUntilOpen ?? 99) <= 15);
       if (!ok) continue;
+    }
+
+    if (!isBudgetUnlimited(filter)) {
+      const range = resolvedPriceRangeNtd(r);
+      if (!range) {
+        if (!filter.fuzzyEnabled) continue;
+      } else {
+        const tol = filter.fuzzyEnabled ? 120 : 20;
+        const uMin = filter.minBudgetNtd ?? 0;
+        const uMax = (filter.maxBudgetNtd ?? 1500) >= 1500 ? Number.MAX_SAFE_INTEGER : filter.maxBudgetNtd;
+        const lowerOk = range[1] >= uMin - tol;
+        const upperOk = uMax === Number.MAX_SAFE_INTEGER || range[0] <= uMax + tol;
+        if (!lowerOk || !upperOk) continue;
+      }
     }
 
     if (!q && !matchesCategory(r, filter.placeCategory)) continue;
