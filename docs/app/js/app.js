@@ -32,9 +32,10 @@ import {
   fetchOsmNearby,
   fetchOvertureNearby,
   getOvertureMeta,
+  resolveBatchPhotos,
   resolveWikimediaPhoto,
   searchPlacesFree
-} from './sources.js';
+} from './sources.js?v=6';
 
 // --- Ephemeral Session State (NO Pocket List / NO persistent history / NO persistent blocklist) ---
 const state = {
@@ -67,6 +68,8 @@ const state = {
   attemptedPhotoIds: new Set(),
   skippedSessionIds: new Set(),
   isLoading: false,
+  isLoadingMore: false,
+  loadingStage: '', // '' | 'places' | 'photos'
   activeSource: 'OVERTURE',
   overtureMeta: null,
   byokApiKey: '', // memory-only, cleared when tab closes
@@ -203,30 +206,49 @@ function rerank() {
   state.ranked = filterAndRank(state.rawCandidates, state.filter, state.skippedSessionIds, isDistrictMode());
 }
 
-// Lazily enrich visible non-chain cards with Wikimedia Commons real photos (zero cost, CORS-safe)
-function enrichVisiblePhotos() {
-  const slice = state.ranked.slice(0, state.visibleLimit);
-  let pending = 0;
-  for (const r of slice) {
-    if (pending >= 6) break;
+// Batch-search real photos (Wikipedia + Commons bitmap) and decode first-screen images BEFORE rendering cards
+async function preparePhotosBeforeRender(places, maxSearchMs = 1300, maxPreloadMs = 500) {
+  const candidates = [];
+  for (const r of places) {
     if (r.realPhotoUrl || state.resolvedPhotos.has(r.id) || state.attemptedPhotoIds.has(r.id)) continue;
     if (matchChainBrand(r.name)?.logoUrl) continue;
     state.attemptedPhotoIds.add(r.id);
-    pending++;
-    resolveWikimediaPhoto(r.name).then((url) => {
-      if (url) {
-        state.resolvedPhotos.set(r.id, url);
-        const imgEl = document.querySelector(`[data-cover-id="${CSS.escape(r.id)}"]`);
-        if (imgEl && imgEl.tagName === 'IMG') imgEl.src = url;
-      }
-    });
+    candidates.push(r);
   }
+  if (candidates.length) {
+    const foundMap = await resolveBatchPhotos(candidates, maxSearchMs);
+    for (const [id, url] of foundMap.entries()) {
+      state.resolvedPhotos.set(id, url);
+    }
+  }
+  await preloadPlaceImages(places.slice(0, 12), maxPreloadMs);
+}
+
+// Fast batch photo lookup for newly revealed cards on instant category/search switches
+function enrichVisiblePhotos() {
+  const slice = state.ranked.slice(0, state.visibleLimit);
+  const candidates = [];
+  for (const r of slice) {
+    if (r.realPhotoUrl || state.resolvedPhotos.has(r.id) || state.attemptedPhotoIds.has(r.id)) continue;
+    if (matchChainBrand(r.name)?.logoUrl) continue;
+    state.attemptedPhotoIds.add(r.id);
+    candidates.push(r);
+  }
+  if (!candidates.length) return;
+  resolveBatchPhotos(candidates, 1500).then((foundMap) => {
+    for (const [id, url] of foundMap.entries()) {
+      state.resolvedPhotos.set(id, url);
+      const imgEl = document.querySelector(`[data-cover-id="${CSS.escape(id)}"]`);
+      if (imgEl && imgEl.tagName === 'IMG') imgEl.src = url;
+    }
+  });
 }
 
 let fetchSeq = 0;
 async function loadRestaurants() {
   const seq = ++fetchSeq;
   state.isLoading = true;
+  state.loadingStage = 'places';
   state.visibleLimit = 24;
   renderApp();
 
@@ -247,10 +269,19 @@ async function loadRestaurants() {
   const withEst = applyEstimates(travelOrigin(), merged, state.filter.travelMode);
   state.rawCandidates = withEst;
   state.activeSource = gpList.length ? 'GOOGLE_PLACES' : (ovList.length ? 'OVERTURE' : (osmList.length ? 'OSM' : 'EMPTY'));
-  state.isLoading = false;
   rerank();
+
+  if (state.ranked.length) {
+    state.loadingStage = 'photos';
+    const statusEl = document.getElementById('loadingStatusText');
+    if (statusEl) statusEl.textContent = isEn() ? 'Searching place photos…' : '正在搜尋店家圖片…';
+    await preparePhotosBeforeRender(state.ranked.slice(0, state.visibleLimit), 1300, 500);
+    if (seq !== fetchSeq) return;
+  }
+
+  state.isLoading = false;
+  state.loadingStage = '';
   renderApp();
-  enrichVisiblePhotos();
 
   if (TRAVEL_MODES[state.filter.travelMode]?.osrm && withEst.length) {
     const refined = await refineWithOsrm(travelOrigin(), withEst, state.filter.travelMode);
@@ -444,7 +475,11 @@ function renderExploreHtml(s, mode, cat) {
 
   let bodyHtml = '';
   if (state.isLoading) {
-    bodyHtml = `<div class="venue-container list">${'<div class="skeleton-card"></div>'.repeat(6)}</div>`;
+    const loadLabel = state.loadingStage === 'photos'
+      ? (isEn() ? 'Searching place photos…' : '正在搜尋店家圖片…')
+      : (isEn() ? 'Finding nearby places…' : '正在載入附近店家…');
+    bodyHtml = `<div id="loadingStatusText" style="font-size:12.5px;color:var(--text-3);margin-bottom:10px;font-weight:600">${esc(loadLabel)}</div>
+      <div class="venue-container list">${'<div class="skeleton-card"></div>'.repeat(6)}</div>`;
   } else if (!state.ranked.length) {
     bodyHtml = `<div class="empty-state">
       <h3>${esc(s.emptyTitle)}</h3>
@@ -458,7 +493,7 @@ function renderExploreHtml(s, mode, cat) {
       ${shown.map((r) => renderVenueCard(r, s)).join('')}
     </div>
     ${hasMore ? `<div style="text-align:center;margin-top:20px">
-      <button type="button" class="btn-secondary" data-action="show-more">${isEn() ? `Load more (${state.ranked.length - state.visibleLimit} left)` : `顯示更多（還有 ${state.ranked.length - state.visibleLimit} 間）`}</button>
+      <button type="button" class="btn-secondary" data-action="show-more" ${state.isLoadingMore ? 'disabled' : ''}>${state.isLoadingMore ? (isEn() ? 'Searching photos…' : '正在搜尋圖片…') : (isEn() ? `Load more (${state.ranked.length - state.visibleLimit} left)` : `顯示更多（還有 ${state.ranked.length - state.visibleLimit} 間）`)}</button>
     </div>` : ''}`;
   }
 
@@ -713,10 +748,15 @@ function bindAppEvents() {
       enrichVisiblePhotos();
     });
   });
-  document.querySelector('[data-action="show-more"]')?.addEventListener('click', () => {
-    state.visibleLimit += 24;
+  document.querySelector('[data-action="show-more"]')?.addEventListener('click', async () => {
+    if (state.isLoadingMore) return;
+    state.isLoadingMore = true;
     renderApp();
-    enrichVisiblePhotos();
+    const nextBatch = state.ranked.slice(state.visibleLimit, state.visibleLimit + 24);
+    await preparePhotosBeforeRender(nextBatch, 1100, 450);
+    state.visibleLimit += 24;
+    state.isLoadingMore = false;
+    renderApp();
   });
   document.querySelectorAll('[data-action="cancel-district"]').forEach((el) => {
     el.onclick = cancelDistrictSelection;
@@ -750,6 +790,17 @@ function bindAppEvents() {
         state.detailShowHours = false;
         state.modal = 'detail';
         renderModal();
+        if (!place.realPhotoUrl && !state.resolvedPhotos.has(place.id) && !matchChainBrand(place.name)?.logoUrl) {
+          state.attemptedPhotoIds.add(place.id);
+          resolveWikimediaPhoto(place.name).then((url) => {
+            if (!url) return;
+            state.resolvedPhotos.set(place.id, url);
+            const cover = document.querySelector(`[data-cover-id="${CSS.escape(place.id)}"]`);
+            if (cover && cover.tagName === 'IMG') cover.src = url;
+            const detailImg = document.querySelector(`.detail-hero [data-cover-id="${CSS.escape(place.id)}"]`);
+            if (detailImg && detailImg.tagName === 'IMG') detailImg.src = url;
+          });
+        }
       }
     });
   });
