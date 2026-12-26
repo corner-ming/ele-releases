@@ -36,7 +36,7 @@ import {
   resolveBatchPhotos,
   resolveWikimediaPhoto,
   searchPlacesFree
-} from './sources.js?v=7';
+} from './sources.js?v=8';
 
 // --- Ephemeral Session State (NO Pocket List / NO persistent history / NO persistent blocklist) ---
 const state = {
@@ -239,8 +239,14 @@ function enrichVisiblePhotos() {
   resolveBatchPhotos(candidates, 1500).then((foundMap) => {
     for (const [id, url] of foundMap.entries()) {
       state.resolvedPhotos.set(id, url);
-      const imgEl = document.querySelector(`[data-cover-id="${CSS.escape(id)}"]`);
-      if (imgEl && imgEl.tagName === 'IMG') imgEl.src = url;
+      const tileEl = document.querySelector(`[data-editorial-id="${CSS.escape(id)}"]`);
+      if (tileEl) {
+        const place = state.ranked.find((x) => x.id === id);
+        tileEl.outerHTML = `<img class="cover-photo" data-cover-id="${esc(id)}" src="${esc(url)}" alt="${esc(place?.name || '')}" loading="lazy" />`;
+      } else {
+        const imgEl = document.querySelector(`[data-cover-id="${CSS.escape(id)}"]`);
+        if (imgEl && imgEl.tagName === 'IMG') imgEl.src = url;
+      }
     }
   });
 }
@@ -347,6 +353,32 @@ function statusMeta(r) {
   return { cls: 'status-unknown', text: s.openUnknown };
 }
 
+function editorialPaletteFor(category) {
+  const c = String(category || '');
+  if (c.includes('咖啡') || c.includes('烘焙') || c.includes('甜點') || c.includes('冰品')) return { bg: '#2A2320', fg: '#E6D5C3' };
+  if (c.includes('茶') || c.includes('飲')) return { bg: '#1F2A26', fg: '#CFE0D7' };
+  if (c.includes('日式') || c.includes('拉麵') || c.includes('麵食')) return { bg: '#23262E', fg: '#DCE2ED' };
+  if (c.includes('火鍋') || c.includes('燒烤') || c.includes('韓式')) return { bg: '#2E2020', fg: '#EED4CE' };
+  if (c.includes('義式') || c.includes('披薩') || c.includes('漢堡') || c.includes('牛排')) return { bg: '#2B241E', fg: '#E9D6BE' };
+  if (c.includes('餐酒') || c.includes('居酒屋')) return { bg: '#221E2A', fg: '#DDD3EB' };
+  if (c.includes('早午餐') || c.includes('早餐')) return { bg: '#28261E', fg: '#E8DFC5' };
+  return { bg: '#1E2126', fg: '#DFE3EA' };
+}
+
+function editorialMonogram(name) {
+  const clean = String(name || '')
+    .replace(/[\(\[（【][^)\]）】]*[\)\]）】]/g, '')
+    .replace(/[^\u4e00-\u9fffa-zA-Z0-9\s]/g, ' ')
+    .trim();
+  if (!clean) return '食';
+  const cjk = clean.replace(/[^\u4e00-\u9fff]/g, '');
+  if (cjk.length >= 2) return cjk.slice(0, 2);
+  if (cjk.length === 1) return cjk;
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  return clean.slice(0, 2).toUpperCase();
+}
+
 function renderVisualHtml(place, isCompact = true) {
   const brand = matchChainBrand(place.name);
   const loadAttr = isCompact ? 'lazy' : 'eager';
@@ -362,11 +394,15 @@ function renderVisualHtml(place, isCompact = true) {
     </div>`;
   }
   const resolvedReal = state.resolvedPhotos.get(place.id) || place.realPhotoUrl;
-  const coverUrl = resolvedReal || place.fallbackPhotoUrl;
-  const badgeHtml = !resolvedReal
-    ? `<span class="photo-kind-badge">${isEn() ? 'Sample' : '示意圖'}</span>`
-    : '';
-  return `<img class="cover-photo" data-cover-id="${esc(place.id)}" src="${esc(coverUrl)}" alt="${esc(place.name)}" loading="${loadAttr}" />${badgeHtml}`;
+  if (resolvedReal) {
+    return `<img class="cover-photo" data-cover-id="${esc(place.id)}" src="${esc(resolvedReal)}" alt="${esc(place.name)}" loading="${loadAttr}" />`;
+  }
+  const pal = editorialPaletteFor(place.category);
+  const mono = editorialMonogram(place.name);
+  return `<div class="editorial-tile ${isCompact ? 'is-compact' : 'is-hero'}" data-editorial-id="${esc(place.id)}" style="background:${pal.bg};color:${pal.fg}">
+    <span class="editorial-mono">${esc(mono)}</span>
+    <span class="editorial-cat">${esc(place.category)}</span>
+  </div>`;
 }
 
 function renderHotspotGridHtml(s) {
@@ -800,10 +836,12 @@ function bindAppEvents() {
           resolveWikimediaPhoto(place.name).then((url) => {
             if (!url) return;
             state.resolvedPhotos.set(place.id, url);
-            const cover = document.querySelector(`[data-cover-id="${CSS.escape(place.id)}"]`);
-            if (cover && cover.tagName === 'IMG') cover.src = url;
-            const detailImg = document.querySelector(`.detail-hero [data-cover-id="${CSS.escape(place.id)}"]`);
-            if (detailImg && detailImg.tagName === 'IMG') detailImg.src = url;
+            document.querySelectorAll(`[data-editorial-id="${CSS.escape(place.id)}"]`).forEach((el) => {
+              el.outerHTML = `<img class="cover-photo" data-cover-id="${esc(place.id)}" src="${esc(url)}" alt="${esc(place.name)}" loading="eager" />`;
+            });
+            document.querySelectorAll(`[data-cover-id="${CSS.escape(place.id)}"]`).forEach((el) => {
+              if (el.tagName === 'IMG') el.src = url;
+            });
           });
         }
       }
@@ -961,7 +999,7 @@ function preloadPlaceImages(places, timeoutMs = 180) {
   const urls = new Set();
   for (const p of places) {
     const brand = matchChainBrand(p.name);
-    const u = brand ? brand.logoUrl : (state.resolvedPhotos.get(p.id) || p.realPhotoUrl || p.fallbackPhotoUrl);
+    const u = brand ? brand.logoUrl : (state.resolvedPhotos.get(p.id) || p.realPhotoUrl || null);
     if (u) urls.add(u);
   }
   if (!urls.size) return Promise.resolve();
