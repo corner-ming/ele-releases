@@ -42,7 +42,7 @@ const state = {
   lang: 'zh',
   theme: 'system', // 'system' | 'light' | 'dark'
   oled: false,
-  accent: '#E0532C',
+  accent: '#E1532C',
   layout: 'list', // 'list' | 'grid'
   location: { ...PRESET_AREAS[0], label: PRESET_AREAS[0].zh, isGps: false },
   actualGpsLocation: null,
@@ -142,13 +142,24 @@ function sealSvg(cls = 'seal-icon') {
   </svg>`;
 }
 
+function computePrimaryAction(hex) {
+  const norm = hex.toUpperCase();
+  if (norm === '#E0532C' || norm === '#E1532C') return '#C34225';
+  const c = hex.replace('#', '');
+  const r = Math.round(parseInt(c.slice(0, 2), 16) * 0.84);
+  const g = Math.round(parseInt(c.slice(2, 4), 16) * 0.84);
+  const b = Math.round(parseInt(c.slice(4, 6), 16) * 0.84);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
 function applyTheme() {
   const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   const effectiveDark = state.theme === 'dark' || (state.theme === 'system' && sysDark);
   document.documentElement.dataset.theme = effectiveDark ? 'dark' : 'light';
   document.documentElement.dataset.oled = effectiveDark && state.oled ? 'true' : 'false';
   document.documentElement.style.setProperty('--accent', state.accent);
-  document.documentElement.style.setProperty('--accent-soft', hexToRgba(state.accent, effectiveDark ? 0.18 : 0.11));
+  document.documentElement.style.setProperty('--primary-action', computePrimaryAction(state.accent));
+  document.documentElement.style.setProperty('--accent-soft', hexToRgba(state.accent, effectiveDark ? 0.16 : 0.11));
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', state.accent);
 }
@@ -368,13 +379,27 @@ function renderApp() {
 
       <div class="rail-quick-filters">
         <div class="rail-section-label">${esc(s.chooseLoc)}</div>
-        <button type="button" class="rail-loc-btn" data-action="open-location">
-          ${ICON.pin}<span>${esc(state.location.label)}</span>
-        </button>
-        <div class="rail-section-label" style="margin-top:4px">${esc(s.travelMode)}</div>
-        <div style="display:flex;flex-wrap:wrap;gap:5px">
+        <div class="rail-loc-card">
+          <button type="button" class="rail-loc-btn" data-action="open-location">
+            ${ICON.pin}<span>${esc(state.isLocating ? s.locating : state.location.label)}</span>
+          </button>
+          <div class="rail-loc-sub">
+            <span>${isDistrictMode() ? esc(s.districtBadge) : (isEn() ? 'Using GPS' : '目前 GPS 定位')}</span>
+            ${isDistrictMode() ? `<button type="button" class="text-link-btn" data-action="cancel-district">${state.actualGpsLocation ? (isEn() ? 'Back to GPS' : '回 GPS') : esc(s.useGps)}</button>` : ''}
+          </div>
+        </div>
+        <div class="rail-section-label">${esc(s.travelMode)}</div>
+        <div class="rail-mode-grid">
           ${Object.values(TRAVEL_MODES).map((m) => `
-            <button type="button" class="chip ${state.filter.travelMode === m.id ? 'active' : ''}" data-mode="${m.id}">${esc(isEn() ? m.en : m.zh)}</button>
+            <button type="button" class="rail-mode-btn ${state.filter.travelMode === m.id ? 'active' : ''}" data-mode="${m.id}">
+              ${modeIcon(m.id)}<span>${esc(isEn() ? m.en : m.zh)}</span>
+            </button>
+          `).join('')}
+        </div>
+        <div class="rail-section-label">${esc(s.sortLabel)}</div>
+        <div class="rail-sort-wrap">
+          ${Object.values(SORT_PRESETS).map((p) => `
+            <button type="button" class="chip compact ${state.filter.sortPreset === p.id ? 'active' : ''}" data-rail-sort="${p.id}">${esc(isEn() ? p.en : p.zh)}</button>
           `).join('')}
         </div>
       </div>
@@ -438,21 +463,34 @@ function renderExploreHtml(s, mode, cat) {
 
   return `
     <div class="explore-header">
-      <div class="header-top-row">
+      <div class="header-mobile-bar">
         <a class="mobile-brand" href="../" title="${esc(s.backToSite)}">${sealSvg('seal-icon')}</a>
         <button type="button" class="loc-chip" data-action="open-location">
           ${ICON.pin}<span>${esc(state.isLocating ? s.locating : state.location.label)}</span>
         </button>
-        <div class="search-wrap">
-          ${ICON.search}
-          <input id="searchInput" type="search" value="${esc(state.filter.query)}" placeholder="${esc(s.searchPh)}" autocomplete="off" />
-        </div>
         <button type="button" class="icon-btn" data-action="open-setup" title="${isEn() ? 'Setup' : '條件精靈'}">${ICON.wizard}</button>
         <button type="button" class="icon-btn" data-action="toggle-layout" title="${state.layout === 'list' ? 'Grid' : 'List'}">
           ${state.layout === 'list' ? ICON.grid : ICON.list}
         </button>
         <button type="button" class="icon-btn ${state.filter.placeCategory !== 'ALL' ? 'accent-dot' : ''}" data-action="open-filter" title="${esc(s.filtersTitle)}">
           ${ICON.tune}
+        </button>
+      </div>
+
+      <div class="header-desktop-row">
+        <div class="search-wrap">
+          ${ICON.search}
+          <input id="searchInput" type="search" value="${esc(state.filter.query)}" placeholder="${esc(s.searchPh)}" autocomplete="off" />
+        </div>
+        <button type="button" class="toolbar-btn" data-action="open-setup">
+          ${ICON.wizard}<span>${isEn() ? 'Setup' : '條件精靈'}</span>
+        </button>
+        <div class="layout-toggle" role="group" aria-label="Layout">
+          <button type="button" class="${state.layout === 'list' ? 'active' : ''}" data-set-layout="list" title="List">${ICON.list}</button>
+          <button type="button" class="${state.layout === 'grid' ? 'active' : ''}" data-set-layout="grid" title="Grid">${ICON.grid}</button>
+        </div>
+        <button type="button" class="toolbar-btn ${state.filter.placeCategory !== 'ALL' ? 'accent-dot' : ''}" data-action="open-filter">
+          ${ICON.tune}<span>${esc(s.filtersTitle)}</span>
         </button>
       </div>
 
@@ -464,20 +502,19 @@ function renderExploreHtml(s, mode, cat) {
     </div>
 
     <div class="meta-row">
-      <button type="button" style="display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--text-2)" data-action="open-filter">
-        <span class="tabular">${esc(summaryText)}</span>
-      </button>
-      <div style="display:inline-flex;align-items:center;gap:8px">
-        <span class="source-pill"><span class="dot"></span>${esc(sourceText)}</span>
+      <div class="meta-left">
+        <button type="button" class="meta-summary-btn" data-action="open-filter">
+          <span class="tabular">${esc(summaryText)}</span>
+        </button>
+        ${isDistrictMode() ? `
+          <span class="district-inline-pill">
+            <span>${esc(state.location.label)}</span>
+            <button type="button" data-action="cancel-district">${state.actualGpsLocation ? (isEn() ? 'Back to GPS' : '回到 GPS') : esc(s.useGps)}</button>
+          </span>
+        ` : ''}
       </div>
+      <span class="source-pill"><span class="dot"></span>${esc(sourceText)}</span>
     </div>
-
-    ${isDistrictMode() ? `
-      <div class="info-banner">
-        <span>${esc(s.districtNotice(state.location.label))}</span>
-        <button type="button" class="text-link-btn" data-action="cancel-district">${state.actualGpsLocation ? (isEn() ? 'Back to GPS' : '回到 GPS') : esc(s.useGps)}</button>
-      </div>
-    ` : ''}
 
     ${bodyHtml}
   `;
@@ -521,6 +558,7 @@ function renderSettingsHtml(s) {
     : (isEn() ? 'Connected (GitHub Pages tiles)' : '已連線（GitHub Pages 分塊圖資）');
 
   return `
+    <div class="settings-shell">
     <div class="page-header">
       <h1 class="page-title">${esc(s.tabSettings)}</h1>
     </div>
@@ -592,6 +630,7 @@ function renderSettingsHtml(s) {
         <a class="btn-secondary" href="../">${esc(s.backToSite)}</a>
       </div>
     </div>
+    </div>
   `;
 }
 
@@ -646,21 +685,41 @@ function bindAppEvents() {
   document.querySelectorAll('[data-action="open-filter"]').forEach((el) => {
     el.onclick = () => { state.modal = 'filter'; renderModal(); };
   });
-  document.querySelector('[data-action="open-setup"]')?.addEventListener('click', () => {
-    state.setupStep = 0;
-    state.modal = 'setup';
-    renderModal();
+  document.querySelectorAll('[data-action="open-setup"]').forEach((el) => {
+    el.onclick = () => {
+      state.setupStep = 0;
+      state.modal = 'setup';
+      renderModal();
+    };
   });
-  document.querySelector('[data-action="toggle-layout"]')?.addEventListener('click', () => {
-    state.layout = state.layout === 'list' ? 'grid' : 'list';
-    renderApp();
+  document.querySelectorAll('[data-action="toggle-layout"]').forEach((el) => {
+    el.onclick = () => {
+      state.layout = state.layout === 'list' ? 'grid' : 'list';
+      renderApp();
+    };
+  });
+  document.querySelectorAll('[data-set-layout]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.setLayout;
+      if (state.layout !== next) { state.layout = next; renderApp(); }
+    });
+  });
+  document.querySelectorAll('[data-rail-sort]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.filter.sortPreset = btn.dataset.railSort;
+      rerank();
+      renderApp();
+      enrichVisiblePhotos();
+    });
   });
   document.querySelector('[data-action="show-more"]')?.addEventListener('click', () => {
     state.visibleLimit += 24;
     renderApp();
     enrichVisiblePhotos();
   });
-  document.querySelector('[data-action="cancel-district"]')?.addEventListener('click', cancelDistrictSelection);
+  document.querySelectorAll('[data-action="cancel-district"]').forEach((el) => {
+    el.onclick = cancelDistrictSelection;
+  });
   document.querySelector('[data-action="relax-filters"]')?.addEventListener('click', () => {
     state.filter.query = '';
     state.filter.placeCategory = 'ALL';
@@ -953,66 +1012,71 @@ function renderModal() {
       [s.wAvail, bd.availabilityScore, 'var(--amber)']
     ];
     inner = `<div class="modal-card wide">
-      <div class="detail-hero">
-        ${renderVisualHtml(p, false)}
-        <div class="detail-hero-bar">
-          <button type="button" class="hero-circle-btn" data-close-modal aria-label="Close">${ICON.close}</button>
-          <div style="display:flex;gap:8px">
-            <button type="button" class="hero-circle-btn" data-action="detail-skip" title="${esc(s.skipSession)}">${ICON.eyeOff}</button>
-            <button type="button" class="hero-circle-btn" data-action="detail-share" title="${esc(s.shareCard)}">${ICON.share}</button>
-          </div>
-        </div>
-      </div>
-      <div class="modal-body" style="display:flex;flex-direction:column;gap:14px">
-        <div>
-          <h2 style="margin:0 0 6px;font-size:22px;font-weight:900">${esc(p.name)}</h2>
-          <div class="card-meta-line" style="font-size:13px;flex-wrap:wrap">
-            ${p.rating ? `<span style="color:var(--gold)">★ <b>${p.rating.toFixed(1)}</b> (${p.reviewCount})</span><span>·</span>` : ''}
-            <span>${esc(p.category)}</span>
-            <span>·</span>
-            <span class="tabular"><b>${s.minShort(showMin)} · ${formatDistance(showDist)}</b></span>
-            <span>·</span>
-            <span class="status-tag ${st.cls}">${esc(st.text)}</span>
-          </div>
-          ${(p.dineIn === true || p.takeout === true) ? `<div style="display:flex;gap:6px;margin-top:8px">
-            ${p.dineIn === true ? `<span class="fuzzy-tag" style="background:var(--subtle);color:var(--text-2)">${isEn() ? 'Dine-in' : '可內用'}</span>` : ''}
-            ${p.takeout === true ? `<span class="fuzzy-tag" style="background:var(--subtle);color:var(--text-2)">${isEn() ? 'Takeout' : '可外帶'}</span>` : ''}
-          </div>` : ''}
-        </div>
-
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
-          ${Object.values(TRAVEL_MODES).map((m) => `
-            <button type="button" class="chip ${state.detailMode === m.id ? 'active' : ''}" data-d-mode="${m.id}">${modeIcon(m.id).replace('<svg ', '<svg width="14" height="14" ')}${esc(isEn() ? m.en : m.zh)}</button>
-          `).join('')}
-        </div>
-
-        <div style="padding:14px;border-radius:14px;background:var(--bg);border:1px solid var(--hairline)">
-          <div style="display:flex;justify-content:space-between;margin-bottom:10px;font-weight:800">
-            <span>${esc(s.scoreTitle)}</span>
-            <span class="tabular" style="color:var(--accent)">${bd.totalScore} ${isEn() ? 'pts' : '分'}</span>
-          </div>
-          ${bars.map(([lbl, val, col]) => `
-            <div class="score-bar-row">
-              <span style="color:var(--text-2)">${esc(lbl)}</span>
-              <div class="score-track"><div class="score-fill" style="width:${val}%;background:${col}"></div></div>
-              <span class="tabular" style="text-align:right;font-weight:700">${val}</span>
+      <div class="detail-layout">
+        <div class="detail-hero">
+          ${renderVisualHtml(p, false)}
+          <div class="detail-hero-bar">
+            <button type="button" class="hero-circle-btn" data-close-modal aria-label="Close">${ICON.close}</button>
+            <div style="display:flex;gap:8px">
+              <button type="button" class="hero-circle-btn" data-action="detail-skip" title="${esc(s.skipSession)}">${ICON.eyeOff}</button>
+              <button type="button" class="hero-circle-btn" data-action="detail-share" title="${esc(s.shareCard)}">${ICON.share}</button>
             </div>
-          `).join('')}
+          </div>
+          <span class="score-badge" style="top:auto;bottom:14px;left:14px;font-size:12.5px;padding:4px 10px">${bd.totalScore} ${isEn() ? 'pts' : '分'}</span>
         </div>
+        <div class="detail-side">
+          <div class="modal-body" style="display:flex;flex-direction:column;gap:14px">
+            <div>
+              <h2 style="margin:0 0 6px;font-size:22px;font-weight:900;line-height:1.25">${esc(p.name)}</h2>
+              <div class="card-meta-line" style="font-size:13px;flex-wrap:wrap">
+                ${p.rating ? `<span style="color:var(--gold)">★ <b>${p.rating.toFixed(1)}</b> (${p.reviewCount})</span><span>·</span>` : ''}
+                <span>${esc(p.category)}</span>
+                <span>·</span>
+                <span class="tabular"><b>${s.minShort(showMin)} · ${formatDistance(showDist)}</b></span>
+                <span>·</span>
+                <span class="status-tag ${st.cls}">${esc(st.text)}</span>
+              </div>
+              ${(p.dineIn === true || p.takeout === true) ? `<div style="display:flex;gap:6px;margin-top:8px">
+                ${p.dineIn === true ? `<span class="fuzzy-tag" style="background:var(--subtle);color:var(--text-2)">${isEn() ? 'Dine-in' : '可內用'}</span>` : ''}
+                ${p.takeout === true ? `<span class="fuzzy-tag" style="background:var(--subtle);color:var(--text-2)">${isEn() ? 'Takeout' : '可外帶'}</span>` : ''}
+              </div>` : ''}
+            </div>
 
-        ${p.address ? `<div style="font-size:13.5px;color:var(--text-2);cursor:pointer" data-copy-addr="${esc(p.address)}">${ICON.pin.replace('<svg ', '<svg width="14" height="14" style="vertical-align:-2px;margin-right:6px" ')}${esc(p.address)}</div>` : ''}
-        ${p.phone ? `<a href="tel:${esc(p.phone)}" style="font-size:13.5px;color:var(--accent);text-decoration:none;font-weight:600">${ICON.phone.replace('<svg ', '<svg width="14" height="14" style="vertical-align:-2px;margin-right:6px" ')}${esc(p.phone)}</a>` : ''}
-        ${p.websiteUrl ? `<a href="${esc(p.websiteUrl)}" target="_blank" rel="noopener" style="font-size:13.5px;color:var(--accent);text-decoration:none;font-weight:600">${ICON.globe.replace('<svg ', '<svg width="14" height="14" style="vertical-align:-2px;margin-right:6px" ')}${isEn() ? 'Website / Booking' : '官方網站 / 訂位頁'}</a>` : ''}
-        ${p.weeklyHours?.length ? `<div>
-          <button type="button" style="font-size:13px;font-weight:600;color:var(--text-2)" data-action="toggle-hours">${isEn() ? 'Opening Hours' : '營業時間'} ${state.detailShowHours ? '▴' : '▾'}</button>
-          ${state.detailShowHours ? `<div style="margin-top:6px;font-size:12.5px;color:var(--text-3);line-height:1.6">${p.weeklyHours.map((h) => `<div>${esc(h)}</div>`).join('')}</div>` : ''}
-        </div>` : ''}
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${Object.values(TRAVEL_MODES).map((m) => `
+                <button type="button" class="chip ${state.detailMode === m.id ? 'active' : ''}" data-d-mode="${m.id}">${modeIcon(m.id).replace('<svg ', '<svg width="14" height="14" ')}${esc(isEn() ? m.en : m.zh)}</button>
+              `).join('')}
+            </div>
 
-        <button type="button" class="btn-danger-soft" data-action="detail-skip">${ICON.eyeOff}<span>${esc(s.skipSession)}</span></button>
-      </div>
-      <div class="modal-footer">
-        <a class="btn-secondary" href="${esc(buildMapsViewUrl(p))}" target="_blank" rel="noopener">${esc(s.openMaps)}</a>
-        <a class="btn-primary" style="flex:1" href="${esc(buildMapsNavigationUrl(p, state.detailMode))}" target="_blank" rel="noopener">${ICON.nav}<span>${esc(s.navigate)}</span></a>
+            <div style="padding:14px;border-radius:14px;background:var(--bg);border:1px solid var(--hairline)">
+              <div style="display:flex;justify-content:space-between;margin-bottom:10px;font-weight:800">
+                <span>${esc(s.scoreTitle)}</span>
+                <span class="tabular" style="color:var(--accent)">${bd.totalScore} ${isEn() ? 'pts' : '分'}</span>
+              </div>
+              ${bars.map(([lbl, val, col]) => `
+                <div class="score-bar-row">
+                  <span style="color:var(--text-2)">${esc(lbl)}</span>
+                  <div class="score-track"><div class="score-fill" style="width:${val}%;background:${col}"></div></div>
+                  <span class="tabular" style="text-align:right;font-weight:700">${val}</span>
+                </div>
+              `).join('')}
+            </div>
+
+            ${p.address ? `<div style="font-size:13.5px;color:var(--text-2);cursor:pointer" data-copy-addr="${esc(p.address)}">${ICON.pin.replace('<svg ', '<svg width="14" height="14" style="vertical-align:-2px;margin-right:6px" ')}${esc(p.address)}</div>` : ''}
+            ${p.phone ? `<a href="tel:${esc(p.phone)}" style="font-size:13.5px;color:var(--accent);text-decoration:none;font-weight:600">${ICON.phone.replace('<svg ', '<svg width="14" height="14" style="vertical-align:-2px;margin-right:6px" ')}${esc(p.phone)}</a>` : ''}
+            ${p.websiteUrl ? `<a href="${esc(p.websiteUrl)}" target="_blank" rel="noopener" style="font-size:13.5px;color:var(--accent);text-decoration:none;font-weight:600">${ICON.globe.replace('<svg ', '<svg width="14" height="14" style="vertical-align:-2px;margin-right:6px" ')}${isEn() ? 'Website / Booking' : '官方網站 / 訂位頁'}</a>` : ''}
+            ${p.weeklyHours?.length ? `<div>
+              <button type="button" style="font-size:13px;font-weight:600;color:var(--text-2)" data-action="toggle-hours">${isEn() ? 'Opening Hours' : '營業時間'} ${state.detailShowHours ? '▴' : '▾'}</button>
+              ${state.detailShowHours ? `<div style="margin-top:6px;font-size:12.5px;color:var(--text-3);line-height:1.6">${p.weeklyHours.map((h) => `<div>${esc(h)}</div>`).join('')}</div>` : ''}
+            </div>` : ''}
+
+            <button type="button" class="btn-danger-soft" data-action="detail-skip">${ICON.eyeOff}<span>${esc(s.skipSession)}</span></button>
+          </div>
+          <div class="modal-footer">
+            <a class="btn-secondary" href="${esc(buildMapsViewUrl(p))}" target="_blank" rel="noopener">${esc(s.openMaps)}</a>
+            <a class="btn-primary" style="flex:1" href="${esc(buildMapsNavigationUrl(p, state.detailMode))}" target="_blank" rel="noopener">${ICON.nav}<span>${esc(s.navigate)}</span></a>
+          </div>
+        </div>
       </div>
     </div>`;
   } else if (state.modal === 'randomizer') {
@@ -1040,12 +1104,19 @@ function renderModal() {
           </div>
         ` : ''}
       </div>
-      <div class="modal-footer" style="flex-wrap:wrap">
+      <div class="modal-footer">
         ${state.rand.winner ? `
-          <button type="button" class="btn-secondary" data-action="rand-skip">${esc(s.skipSession)}</button>
-          <button type="button" class="btn-secondary" data-action="rand-share">${ICON.share}</button>
-          <button type="button" class="btn-secondary" data-action="rand-detail">${esc(s.viewDetail)}</button>
-          <button type="button" class="btn-primary" style="flex:1" data-action="rand-spin">${esc(s.redraw)}</button>
+          <div class="rand-footer-stack">
+            <div class="rand-primary-row">
+              <a class="btn-primary" href="${esc(buildMapsNavigationUrl(state.rand.winner, state.filter.travelMode))}" target="_blank" rel="noopener">${ICON.nav}<span>${esc(s.navigate)}</span></a>
+              <button type="button" class="btn-secondary" data-action="rand-spin">${esc(s.redraw)}</button>
+            </div>
+            <div class="rand-secondary-row">
+              <button type="button" class="btn-secondary" data-action="rand-detail">${esc(s.viewDetail)}</button>
+              <button type="button" class="btn-secondary" data-action="rand-share">${ICON.share}<span>${isEn() ? 'Share' : '分享'}</span></button>
+              <button type="button" class="btn-secondary" data-action="rand-skip">${esc(s.skipSession)}</button>
+            </div>
+          </div>
         ` : `
           <button type="button" class="btn-primary" style="width:100%" data-action="rand-spin" ${state.rand.spinning ? 'disabled' : ''}>${ICON.dice}<span>${esc(s.startDraw)}</span></button>
         `}
