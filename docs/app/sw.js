@@ -1,18 +1,18 @@
-const CACHE_NAME = 'ele-web-v4';
+const CACHE_NAME = 'ele-web-v5';
 const TILE_CACHE = 'ele-tiles-v2';
 const LOGO_CACHE = 'ele-logos-v1';
 
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=4',
+  './styles.css?v=5',
   './manifest.webmanifest',
   './data/brands.json',
   './js/constants.js',
   './js/engine.js',
   './js/sources.js',
   './js/shareCard.js',
-  './js/app.js?v=4'
+  './js/app.js?v=5'
 ];
 
 self.addEventListener('install', (event) => {
