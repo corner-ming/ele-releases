@@ -119,13 +119,15 @@ export async function fetchOvertureNearby(origin, radiusMeters, limit = 120) {
   const hits = [];
   for (const arr of tiles) {
     for (const row of arr) {
-      const [id, rawName, cat, tax, lat, lng, address = '', phone = '', website = ''] = row;
+      const [id, rawName, cat, tax, lat, lng, address = '', phone = '', website = '', realPhoto = ''] = row;
       const dist = haversineMeters(origin.lat, origin.lng, lat, lng);
       if (dist > radiusMeters) continue;
       const mappedCat = mapOvertureCategoryZh(rawName, cat, tax);
       const tags = [cat, tax].filter(Boolean).map((t) => String(t).replace(/_/g, ' '));
       const resId = `ov_${id}`;
-      const photo = cuisinePhotoFor(rawName, mappedCat, tags, resId);
+      const fallback = cuisinePhotoFor(rawName, mappedCat, tags, resId);
+      const hasReal = typeof realPhoto === 'string' && realPhoto.startsWith('https://');
+      const photo = hasReal ? realPhoto : fallback;
       hits.push({
         id: resId,
         name: rawName,
@@ -142,8 +144,9 @@ export async function fetchOvertureNearby(origin, radiusMeters, limit = 120) {
         openStatus: 'UNKNOWN',
         weeklyHours: [],
         photoUrls: [photo],
-        fallbackPhotoUrl: photo,
-        isPhotoPlaceholder: true,
+        fallbackPhotoUrl: fallback,
+        realPhotoUrl: hasReal ? realPhoto : null,
+        isPhotoPlaceholder: !hasReal,
         phone: phone || null,
         websiteUrl: website && website.startsWith('http') ? website : null,
         googleMapsUri: null,
@@ -217,7 +220,15 @@ export async function fetchOsmNearby(origin, radiusMeters) {
         const category = mapOsmCategory(name, amenity, cuisine);
         const cTags = cuisine.split(';').map((x) => x.trim()).filter(Boolean);
         const id = `osm_${el.type || 'n'}_${el.id}`;
-        const photo = cuisinePhotoFor(name, category, cTags, id);
+        const fallback = cuisinePhotoFor(name, category, cTags, id);
+        let directImg = null;
+        if (tags.image && String(tags.image).startsWith('https://')) {
+          directImg = tags.image;
+        } else if (tags.wikimedia_commons && /^File:/i.test(tags.wikimedia_commons)) {
+          const fn = String(tags.wikimedia_commons).replace(/^File:/i, '').trim().replace(/ /g, '_');
+          directImg = `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(fn)}?width=800`;
+        }
+        const photo = directImg || fallback;
         const street = [tags['addr:city'], tags['addr:district'], tags['addr:street'], tags['addr:housenumber']].filter(Boolean).join('');
         out.push({
           id,
@@ -235,8 +246,11 @@ export async function fetchOsmNearby(origin, radiusMeters) {
           openStatus: parseOsmOpeningHours(tags.opening_hours),
           weeklyHours: tags.opening_hours ? [tags.opening_hours] : [],
           photoUrls: [photo],
-          fallbackPhotoUrl: photo,
-          isPhotoPlaceholder: true,
+          fallbackPhotoUrl: fallback,
+          realPhotoUrl: directImg,
+          isPhotoPlaceholder: !directImg,
+          dineIn: tags.indoor_seating === 'yes' ? true : (tags.indoor_seating === 'no' ? false : null),
+          takeout: tags.takeaway === 'yes' || tags.takeaway === 'only' ? true : (tags.takeaway === 'no' ? false : null),
           phone: tags.phone || tags['contact:phone'] || null,
           websiteUrl: tags.website || tags['contact:website'] || null,
           googleMapsUri: null,
@@ -359,6 +373,39 @@ export async function searchPlacesFree(query, isEn) {
     })).filter((x) => x.lat != null && x.lng != null);
   } catch {
     return [];
+  }
+}
+
+// --- Free Wikimedia Commons Cover Photo Lookup (CORS-safe via origin=*) ---
+const wikiPhotoCache = new Map();
+const WIKI_BAD_HINTS = ['.svg', '.ico', 'commons-logo', 'taiwan-icon', 'wikipedia-logo', 'wikimedia-logo', 'flag_of', 'map_of', 'locator', 'logo', 'emblem', 'stub', 'pictogram', 'seal_of'];
+
+export async function resolveWikimediaPhoto(rawName) {
+  const core = String(rawName || '')
+    .replace(/\s*[\(\[（【][^)\]）】]*[\)\]）】]|\s+(?:台北|新北|台中|台南|高雄|桃園|新竹)?[\u4e00-\u9fff]{1,4}(?:店|門市|分店)$/g, '')
+    .trim();
+  if (core.length < 3 || core.length > 20) return null;
+  if (wikiPhotoCache.has(core)) return wikiPhotoCache.get(core);
+  try {
+    const url = `https://zh.wikipedia.org/w/api.php?action=query&origin=*&titles=${encodeURIComponent(core)}&redirects=1&prop=pageimages&pithumbsize=640&format=json`;
+    const resp = await fetch(url);
+    if (!resp.ok) { wikiPhotoCache.set(core, null); return null; }
+    const data = await resp.json();
+    const pages = data?.query?.pages || {};
+    let found = null;
+    for (const [k, p] of Object.entries(pages)) {
+      if (k === '-1') continue;
+      const src = p?.thumbnail?.source;
+      if (src && src.startsWith('https://') && !WIKI_BAD_HINTS.some((b) => src.toLowerCase().includes(b))) {
+        found = src;
+        break;
+      }
+    }
+    wikiPhotoCache.set(core, found);
+    return found;
+  } catch {
+    wikiPhotoCache.set(core, null);
+    return null;
   }
 }
 
