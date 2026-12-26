@@ -65,7 +65,7 @@ async function ensureTileIndex() {
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.tiles) {
-          tileMeta = { release: data.release, rowCount: data.rowCount, tileCount: data.tileCount, generatedAt: data.generatedAt };
+          tileMeta = { release: data.release, rowCount: data.rowCount, tileCount: data.tileCount, photosCount: data.photosCount || 0, generatedAt: data.generatedAt };
           tileIndexSet = new Set(data.tiles);
         } else {
           tileIndexSet = new Set();
@@ -293,7 +293,7 @@ export async function fetchGooglePlacesByok(apiKey, origin, radiusMeters, catego
     headers: {
       'Content-Type': 'application/json',
       'X-Goog-Api-Key': key,
-      'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.shortFormattedAddress,places.location,places.rating,places.userRatingCount,places.priceLevel,places.currentOpeningHours,places.regularOpeningHours,places.primaryType,places.primaryTypeDisplayName,places.types,places.nationalPhoneNumber,places.websiteUri,places.googleMapsUri'
+      'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.shortFormattedAddress,places.location,places.rating,places.userRatingCount,places.priceLevel,places.currentOpeningHours,places.regularOpeningHours,places.primaryType,places.primaryTypeDisplayName,places.types,places.nationalPhoneNumber,places.websiteUri,places.googleMapsUri,places.photos'
     },
     body: JSON.stringify(body)
   });
@@ -307,7 +307,9 @@ export async function fetchGooglePlacesByok(apiKey, origin, radiusMeters, catego
     const catName = item.primaryTypeDisplayName?.text || (item.primaryType || 'restaurant').replace(/_/g, ' ');
     const tags = [item.primaryType, ...(item.types || [])].filter(Boolean).map((t) => t.replace(/_/g, ' '));
     const id = `gp_${item.id}`;
-    const photo = cuisinePhotoFor(name, catName, tags, id);
+    const fallback = cuisinePhotoFor(name, catName, tags, id);
+    const firstPhotoName = item.photos?.[0]?.name || null;
+    const realPhotoUrl = firstPhotoName ? `https://places.googleapis.com/v1/${firstPhotoName}/media?maxWidthPx=640&key=${encodeURIComponent(key)}` : null;
     const openNow = item.currentOpeningHours?.openNow;
     return {
       id,
@@ -324,9 +326,10 @@ export async function fetchGooglePlacesByok(apiKey, origin, radiusMeters, catego
       estimatedCostText: '',
       openStatus: openNow === true ? 'OPEN' : openNow === false ? 'CLOSED' : 'UNKNOWN',
       weeklyHours: item.regularOpeningHours?.weekdayDescriptions || [],
-      photoUrls: [photo],
-      fallbackPhotoUrl: photo,
-      isPhotoPlaceholder: true,
+      photoUrls: [realPhotoUrl || fallback],
+      fallbackPhotoUrl: fallback,
+      realPhotoUrl,
+      isPhotoPlaceholder: !realPhotoUrl,
       phone: item.nationalPhoneNumber || null,
       websiteUrl: item.websiteUri || null,
       googleMapsUri: item.googleMapsUri || null,
@@ -376,37 +379,141 @@ export async function searchPlacesFree(query, isEn) {
   }
 }
 
-// --- Free Wikimedia Commons Cover Photo Lookup (CORS-safe via origin=*) ---
+// --- Free Wikimedia Photo Lookup (Batch Wikipedia + Commons exact-phrase bitmap search, CORS-safe via origin=*) ---
 const wikiPhotoCache = new Map();
-const WIKI_BAD_HINTS = ['.svg', '.ico', 'commons-logo', 'taiwan-icon', 'wikipedia-logo', 'wikimedia-logo', 'flag_of', 'map_of', 'locator', 'logo', 'emblem', 'stub', 'pictogram', 'seal_of'];
+const WIKI_BAD_HINTS = ['.svg', '.ico', '.pdf', '.tif', 'commons-logo', 'taiwan-icon', 'wikipedia-logo', 'wikimedia-logo', 'flag_of', 'map_of', 'locator', 'logo', 'emblem', 'stub', 'pictogram', 'seal_of'];
+
+function isUsableWikiPhoto(src) {
+  if (!src || !src.startsWith('https://')) return false;
+  const low = src.toLowerCase();
+  return !WIKI_BAD_HINTS.some((b) => low.includes(b));
+}
+
+function extractCoreShopName(rawName) {
+  return String(rawName || '')
+    .replace(/\s*[\(\[（【][^)\]）】]*[\)\]）】]/g, '')
+    .replace(/\s+(?:台北|新北|台中|台南|高雄|桃園|新竹)?[\u4e00-\u9fff]{1,4}(?:店|門市|分店|旗艦店)$/g, '')
+    .trim();
+}
+
+async function fetchCommonsBitmapPhoto(core) {
+  if (core.length < 3 || core.length > 24) return null;
+  try {
+    const q = `"${core}" filetype:bitmap`;
+    const url = `https://commons.wikimedia.org/w/api.php?action=query&origin=*&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(q)}&gsrlimit=4&prop=imageinfo&iiprop=url|mime&iiurlwidth=640&format=json`;
+    const resp = await fetch(url);
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    const pages = Object.values(data?.query?.pages || {});
+    for (const p of pages) {
+      const ii = p?.imageinfo?.[0];
+      if (!ii || !/^image\/(jpeg|png|webp)$/i.test(ii.mime || '')) continue;
+      if (isUsableWikiPhoto(ii.thumburl)) return ii.thumburl;
+      if (isUsableWikiPhoto(ii.url)) return ii.url;
+    }
+  } catch { /* ignore */ }
+  return null;
+}
 
 export async function resolveWikimediaPhoto(rawName) {
-  const core = String(rawName || '')
-    .replace(/\s*[\(\[（【][^)\]）】]*[\)\]）】]|\s+(?:台北|新北|台中|台南|高雄|桃園|新竹)?[\u4e00-\u9fff]{1,4}(?:店|門市|分店)$/g, '')
-    .trim();
-  if (core.length < 3 || core.length > 20) return null;
+  const core = extractCoreShopName(rawName);
+  if (core.length < 2 || core.length > 24) return null;
   if (wikiPhotoCache.has(core)) return wikiPhotoCache.get(core);
+  let found = null;
   try {
     const url = `https://zh.wikipedia.org/w/api.php?action=query&origin=*&titles=${encodeURIComponent(core)}&redirects=1&prop=pageimages&pithumbsize=640&format=json`;
     const resp = await fetch(url);
-    if (!resp.ok) { wikiPhotoCache.set(core, null); return null; }
-    const data = await resp.json();
-    const pages = data?.query?.pages || {};
-    let found = null;
-    for (const [k, p] of Object.entries(pages)) {
-      if (k === '-1') continue;
-      const src = p?.thumbnail?.source;
-      if (src && src.startsWith('https://') && !WIKI_BAD_HINTS.some((b) => src.toLowerCase().includes(b))) {
-        found = src;
-        break;
+    if (resp.ok) {
+      const data = await resp.json();
+      const pages = data?.query?.pages || {};
+      for (const [k, p] of Object.entries(pages)) {
+        if (k === '-1') continue;
+        const src = p?.thumbnail?.source;
+        if (isUsableWikiPhoto(src)) { found = src; break; }
       }
     }
-    wikiPhotoCache.set(core, found);
-    return found;
-  } catch {
-    wikiPhotoCache.set(core, null);
-    return null;
+  } catch { /* fallback to Commons */ }
+  if (!found) {
+    found = await fetchCommonsBitmapPhoto(core);
   }
+  wikiPhotoCache.set(core, found);
+  return found;
+}
+
+export async function resolveBatchPhotos(places, maxWaitMs = 1300) {
+  const results = new Map();
+  const pendingByCore = new Map();
+
+  for (const r of places || []) {
+    const core = extractCoreShopName(r.name);
+    if (core.length < 2 || core.length > 24) continue;
+    if (wikiPhotoCache.has(core)) {
+      const hit = wikiPhotoCache.get(core);
+      if (hit) results.set(r.id, hit);
+      continue;
+    }
+    if (!pendingByCore.has(core)) pendingByCore.set(core, []);
+    pendingByCore.get(core).push(r.id);
+    if (pendingByCore.size >= 24) break;
+  }
+
+  const cores = [...pendingByCore.keys()];
+  if (!cores.length) return results;
+
+  const work = (async () => {
+    const unmatched = new Set(cores);
+    // 1. Single batch Wikipedia lookup (up to 24 titles in one CORS request)
+    try {
+      const url = `https://zh.wikipedia.org/w/api.php?action=query&origin=*&titles=${encodeURIComponent(cores.join('|'))}&redirects=1&prop=pageimages&pithumbsize=640&format=json`;
+      const resp = await fetch(url);
+      if (resp.ok) {
+        const data = await resp.json();
+        const normMap = new Map();
+        for (const n of data?.query?.normalized || []) normMap.set(n.from, n.to);
+        const redirMap = new Map();
+        for (const rd of data?.query?.redirects || []) redirMap.set(rd.from, rd.to);
+        const thumbByTitle = new Map();
+        for (const [k, p] of Object.entries(data?.query?.pages || {})) {
+          if (k === '-1' || !p?.title) continue;
+          const src = p?.thumbnail?.source;
+          if (isUsableWikiPhoto(src)) thumbByTitle.set(p.title, src);
+        }
+        for (const core of cores) {
+          let title = normMap.get(core) || core;
+          title = redirMap.get(title) || title;
+          const hit = thumbByTitle.get(title);
+          if (hit) {
+            wikiPhotoCache.set(core, hit);
+            unmatched.delete(core);
+            for (const id of pendingByCore.get(core)) results.set(id, hit);
+          }
+        }
+      }
+    } catch { /* proceed to Commons */ }
+
+    // 2. Parallel Commons exact-phrase bitmap fallback for up to 6 remaining shops
+    const commonsTargets = [...unmatched].filter((c) => c.length >= 3).slice(0, 6);
+    if (commonsTargets.length) {
+      await Promise.all(
+        commonsTargets.map(async (core) => {
+          const hit = await fetchCommonsBitmapPhoto(core);
+          wikiPhotoCache.set(core, hit);
+          if (hit) {
+            for (const id of pendingByCore.get(core)) results.set(id, hit);
+          }
+        })
+      );
+    }
+    for (const core of unmatched) {
+      if (!wikiPhotoCache.has(core)) wikiPhotoCache.set(core, null);
+    }
+  })();
+
+  await Promise.race([
+    work,
+    new Promise((resolve) => setTimeout(resolve, maxWaitMs))
+  ]);
+  return results;
 }
 
 export function buildMapsNavigationUrl(r, modeId) {
