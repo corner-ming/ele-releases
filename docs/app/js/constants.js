@@ -197,7 +197,6 @@ export const CUISINE_PHOTO_POOLS = {
   drinks: [
     'https://images.unsplash.com/photo-1558857563-b371033873b8?w=800&q=80',
     'https://images.unsplash.com/photo-1544145945-f90425340c7e?w=800&q=80',
-    'https://images.unsplash.com/photo-1556679344-c7306c1976bc?w=800&q=80',
     'https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?w=800&q=80'
   ],
   dessert: [
