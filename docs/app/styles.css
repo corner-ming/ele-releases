@@ -245,6 +245,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   padding: 3px 0;
 }
 
+.rail-footer a svg { width: 15px; height: 15px; flex-shrink: 0; }
 .rail-footer a:hover { color: var(--accent); }
 
 /* Main canvas */
@@ -723,6 +724,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   justify-content: center;
   gap: 7px;
   text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: transform 140ms var(--ease), background 140ms var(--ease);
 }
 
