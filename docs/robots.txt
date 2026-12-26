@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://corner-ming.github.io/ele-releases/sitemap.xml
