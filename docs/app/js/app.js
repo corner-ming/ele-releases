@@ -26,6 +26,7 @@ import {
 } from './engine.js';
 import { generateShareCardBlob } from './shareCard.js';
 import {
+  buildGooglePhotoSearchUrl,
   buildMapsNavigationUrl,
   buildMapsViewUrl,
   fetchGooglePlacesByok,
@@ -35,7 +36,7 @@ import {
   resolveBatchPhotos,
   resolveWikimediaPhoto,
   searchPlacesFree
-} from './sources.js?v=6';
+} from './sources.js?v=7';
 
 // --- Ephemeral Session State (NO Pocket List / NO persistent history / NO persistent blocklist) ---
 const state = {
@@ -360,8 +361,12 @@ function renderVisualHtml(place, isCompact = true) {
       <span class="monogram" style="font-size:${fSize}px">${esc(brand.monogram)}</span>
     </div>`;
   }
-  const coverUrl = state.resolvedPhotos.get(place.id) || place.realPhotoUrl || place.fallbackPhotoUrl;
-  return `<img class="cover-photo" data-cover-id="${esc(place.id)}" src="${esc(coverUrl)}" alt="${esc(place.name)}" loading="${loadAttr}" />`;
+  const resolvedReal = state.resolvedPhotos.get(place.id) || place.realPhotoUrl;
+  const coverUrl = resolvedReal || place.fallbackPhotoUrl;
+  const badgeHtml = !resolvedReal
+    ? `<span class="photo-kind-badge">${isEn() ? 'Sample' : '示意圖'}</span>`
+    : '';
+  return `<img class="cover-photo" data-cover-id="${esc(place.id)}" src="${esc(coverUrl)}" alt="${esc(place.name)}" loading="${loadAttr}" />${badgeHtml}`;
 }
 
 function renderHotspotGridHtml(s) {
@@ -1229,6 +1234,13 @@ function renderModal() {
               <button type="button" style="font-size:13px;font-weight:600;color:var(--text-2)" data-action="toggle-hours">${isEn() ? 'Opening Hours' : '營業時間'} ${state.detailShowHours ? '▴' : '▾'}</button>
               ${state.detailShowHours ? `<div style="margin-top:6px;font-size:12.5px;color:var(--text-3);line-height:1.6">${p.weeklyHours.map((h) => `<div>${esc(h)}</div>`).join('')}</div>` : ''}
             </div>` : ''}
+
+            ${(!p.realPhotoUrl && !state.resolvedPhotos.has(p.id) && !matchChainBrand(p.name)?.logoUrl) ? `
+              <a class="photo-search-link" href="${esc(buildGooglePhotoSearchUrl(p))}" target="_blank" rel="noopener">
+                ${ICON.search.replace('<svg ', '<svg width="14" height="14" ')}
+                <span>${isEn() ? 'View real photos on Google' : '查看 Google 真實店照'}</span>
+              </a>
+            ` : ''}
 
             <button type="button" class="btn-danger-soft" data-action="detail-skip">${ICON.eyeOff}<span>${esc(s.skipSession)}</span></button>
           </div>
