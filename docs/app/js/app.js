@@ -317,10 +317,11 @@ function statusMeta(r) {
 
 function renderVisualHtml(place, isCompact = true) {
   const brand = matchChainBrand(place.name);
+  const loadAttr = isCompact ? 'lazy' : 'eager';
   if (brand) {
     if (brand.logoUrl) {
       return `<div class="brand-tile" style="background:#FFFFFF">
-        <img src="${esc(brand.logoUrl)}" alt="${esc(place.name)}" loading="lazy" onerror="this.outerHTML='<span class=\\'monogram\\' style=\\'color:${brand.bg};font-size:${isCompact ? 17 : 34}px\\'>${esc(brand.monogram)}</span>'" />
+        <img src="${esc(brand.logoUrl)}" alt="${esc(place.name)}" loading="${loadAttr}" onerror="this.outerHTML='<span class=\\'monogram\\' style=\\'color:${brand.bg};font-size:${isCompact ? 17 : 34}px\\'>${esc(brand.monogram)}</span>'" />
       </div>`;
     }
     const fSize = brand.monogram.length <= 2 ? (isCompact ? 26 : 52) : (brand.monogram.length <= 4 ? (isCompact ? 18 : 36) : (isCompact ? 13 : 26));
@@ -329,7 +330,7 @@ function renderVisualHtml(place, isCompact = true) {
     </div>`;
   }
   const coverUrl = state.resolvedPhotos.get(place.id) || place.realPhotoUrl || place.fallbackPhotoUrl;
-  return `<img class="cover-photo" data-cover-id="${esc(place.id)}" src="${esc(coverUrl)}" alt="${esc(place.name)}" loading="lazy" />`;
+  return `<img class="cover-photo" data-cover-id="${esc(place.id)}" src="${esc(coverUrl)}" alt="${esc(place.name)}" loading="${loadAttr}" />`;
 }
 
 function renderHotspotGridHtml(s) {
@@ -824,6 +825,102 @@ function openRandomizer() {
   renderModal();
 }
 
+function renderRandomizerMetaHtml(place, s) {
+  return `<span>${esc(place.category)}</span><span>·</span>
+    <span class="tabular" style="display:inline-flex;align-items:center;gap:4px">${modeIcon(state.filter.travelMode).replace('<svg ', '<svg width="14" height="14" ')}<b>${s.minShort(place.travelMinutes)} · ${formatDistance(place.distanceMeters)}</b></span>`;
+}
+
+function renderRandomizerFooterHtml(s) {
+  if (state.rand.spinning) {
+    return `<button type="button" class="btn-primary" style="width:100%" disabled>${ICON.dice}<span>${isEn() ? 'Picking…' : '抽籤中…'}</span></button>`;
+  }
+  if (state.rand.winner) {
+    return `<div class="rand-footer-stack">
+      <div class="rand-primary-row">
+        <a class="btn-primary" href="${esc(buildMapsNavigationUrl(state.rand.winner, state.filter.travelMode))}" target="_blank" rel="noopener">${ICON.nav}<span>${esc(s.navigate)}</span></a>
+        <button type="button" class="btn-secondary" data-action="rand-spin">${esc(s.redraw)}</button>
+      </div>
+      <div class="rand-secondary-row">
+        <button type="button" class="btn-secondary" data-action="rand-detail">${esc(s.viewDetail)}</button>
+        <button type="button" class="btn-secondary" data-action="rand-share">${ICON.share}<span>${isEn() ? 'Share' : '分享'}</span></button>
+        <button type="button" class="btn-secondary" data-action="rand-skip">${esc(s.skipSession)}</button>
+      </div>
+    </div>`;
+  }
+  return `<button type="button" class="btn-primary" style="width:100%" data-action="rand-spin">${ICON.dice}<span>${esc(s.startDraw)}</span></button>`;
+}
+
+function bindRandomizerFooterEvents() {
+  const footer = document.getElementById('randFooter');
+  if (!footer) return;
+  footer.querySelector('[data-action="rand-spin"]')?.addEventListener('click', spinRandomizer);
+  footer.querySelector('[data-action="rand-skip"]')?.addEventListener('click', () => {
+    if (state.rand.winner) state.rand.skippedIds.add(state.rand.winner.id);
+    spinRandomizer();
+  });
+  footer.querySelector('[data-action="rand-share"]')?.addEventListener('click', () => {
+    if (state.rand.winner) sharePlace(state.rand.winner, state.filter.travelMode);
+  });
+  footer.querySelector('[data-action="rand-detail"]')?.addEventListener('click', () => {
+    if (state.rand.winner) {
+      state.selectedPlace = state.rand.winner;
+      state.detailMode = state.filter.travelMode;
+      state.detailShowHours = false;
+      state.modal = 'detail';
+      renderModal();
+    }
+  });
+}
+
+function patchRandomizerDom() {
+  const s = T();
+  const shown = state.rand.winner || state.rand.shown;
+  const toggleBar = document.getElementById('randToggleBar');
+  if (toggleBar) {
+    toggleBar.querySelectorAll('[data-rand-w]').forEach((b) => {
+      b.classList.toggle('active', (b.dataset.randW === '1') === state.rand.weighted);
+    });
+  }
+  const preview = document.getElementById('randPreview');
+  if (preview) {
+    preview.classList.toggle('is-spinning', state.rand.spinning);
+    preview.classList.toggle('is-winner', Boolean(state.rand.winner && !state.rand.spinning));
+  }
+  if (shown) {
+    const hero = document.getElementById('randHero');
+    if (hero) hero.innerHTML = `${renderVisualHtml(shown, false)}<span class="score-badge">${shown.scoreBreakdown?.totalScore ?? 0}</span>`;
+    const nameEl = document.getElementById('randName');
+    if (nameEl) nameEl.textContent = shown.name;
+    const metaEl = document.getElementById('randMeta');
+    if (metaEl) metaEl.innerHTML = renderRandomizerMetaHtml(shown, s);
+  }
+  const footer = document.getElementById('randFooter');
+  if (footer) {
+    footer.innerHTML = renderRandomizerFooterHtml(s);
+    bindRandomizerFooterEvents();
+  }
+}
+
+function preloadPlaceImages(places, timeoutMs = 180) {
+  const urls = new Set();
+  for (const p of places) {
+    const brand = matchChainBrand(p.name);
+    const u = brand ? brand.logoUrl : (state.resolvedPhotos.get(p.id) || p.realPhotoUrl || p.fallbackPhotoUrl);
+    if (u) urls.add(u);
+  }
+  if (!urls.size) return Promise.resolve();
+  const loaders = [...urls].map((u) => new Promise((resolve) => {
+    const img = new Image();
+    img.onload = resolve;
+    img.onerror = resolve;
+    img.src = u;
+  }));
+  return Promise.race([
+    Promise.all(loaders),
+    new Promise((resolve) => setTimeout(resolve, timeoutMs))
+  ]);
+}
+
 async function spinRandomizer() {
   if (state.rand.spinning) return;
   let effective = state.ranked.filter((c) => !state.rand.skippedIds.has(c.id));
@@ -832,18 +929,30 @@ async function spinRandomizer() {
   if (!chosen) return;
   state.rand.spinning = true;
   state.rand.winner = null;
-  renderModal();
-  for (let i = 0; i < 12; i++) {
-    state.rand.shown = effective[i % effective.length];
-    renderModal();
+  patchRandomizerDom();
+
+  const frames = Array.from({ length: 12 }, (_, i) => effective[i % effective.length]);
+  await preloadPlaceImages([...frames, chosen], 180);
+
+  for (let i = 0; i < frames.length; i++) {
+    if (state.modal !== 'randomizer') {
+      state.rand.spinning = false;
+      return;
+    }
+    state.rand.shown = frames[i];
+    patchRandomizerDom();
     if (navigator.vibrate) try { navigator.vibrate(10); } catch {}
     await new Promise((r) => setTimeout(r, 55 + i * 18));
+  }
+  if (state.modal !== 'randomizer') {
+    state.rand.spinning = false;
+    return;
   }
   state.rand.spinning = false;
   state.rand.shown = chosen;
   state.rand.winner = chosen;
   if (navigator.vibrate) try { navigator.vibrate([18, 40, 26]); } catch {}
-  renderModal();
+  patchRandomizerDom();
 }
 
 function renderBudgetControls(f) {
@@ -1087,39 +1196,22 @@ function renderModal() {
         <button type="button" class="mini-icon-btn" data-close-modal>${ICON.close}</button>
       </div>
       <div class="modal-body">
-        <div style="display:flex;justify-content:center;gap:6px;margin-bottom:8px">
+        <div id="randToggleBar" style="display:flex;justify-content:center;gap:6px;margin-bottom:8px">
           <button type="button" class="chip ${state.rand.weighted ? 'active' : ''}" data-rand-w="1">${esc(s.weighted)}</button>
           <button type="button" class="chip ${!state.rand.weighted ? 'active' : ''}" data-rand-w="0">${esc(s.uniform)}</button>
         </div>
         ${shown ? `
-          <div class="rand-preview" style="transform:scale(${state.rand.spinning ? 0.97 : 1});transition:transform 160ms var(--ease)">
-            <div class="rand-hero">${renderVisualHtml(shown, false)}<span class="score-badge">${shown.scoreBreakdown?.totalScore ?? 0}</span></div>
+          <div id="randPreview" class="rand-preview ${state.rand.spinning ? 'is-spinning' : ''} ${state.rand.winner && !state.rand.spinning ? 'is-winner' : ''}">
+            <div id="randHero" class="rand-hero">${renderVisualHtml(shown, false)}<span class="score-badge">${shown.scoreBreakdown?.totalScore ?? 0}</span></div>
             <div class="rand-body">
-              <h3 class="rand-name">${esc(shown.name)}</h3>
-              <div class="rand-meta">
-                <span>${esc(shown.category)}</span><span>·</span>
-                <span class="tabular" style="display:inline-flex;align-items:center;gap:4px">${modeIcon(state.filter.travelMode).replace('<svg ', '<svg width="14" height="14" ')}<b>${s.minShort(shown.travelMinutes)} · ${formatDistance(shown.distanceMeters)}</b></span>
-              </div>
+              <h3 id="randName" class="rand-name">${esc(shown.name)}</h3>
+              <div id="randMeta" class="rand-meta">${renderRandomizerMetaHtml(shown, s)}</div>
             </div>
           </div>
         ` : ''}
       </div>
-      <div class="modal-footer">
-        ${state.rand.winner ? `
-          <div class="rand-footer-stack">
-            <div class="rand-primary-row">
-              <a class="btn-primary" href="${esc(buildMapsNavigationUrl(state.rand.winner, state.filter.travelMode))}" target="_blank" rel="noopener">${ICON.nav}<span>${esc(s.navigate)}</span></a>
-              <button type="button" class="btn-secondary" data-action="rand-spin">${esc(s.redraw)}</button>
-            </div>
-            <div class="rand-secondary-row">
-              <button type="button" class="btn-secondary" data-action="rand-detail">${esc(s.viewDetail)}</button>
-              <button type="button" class="btn-secondary" data-action="rand-share">${ICON.share}<span>${isEn() ? 'Share' : '分享'}</span></button>
-              <button type="button" class="btn-secondary" data-action="rand-skip">${esc(s.skipSession)}</button>
-            </div>
-          </div>
-        ` : `
-          <button type="button" class="btn-primary" style="width:100%" data-action="rand-spin" ${state.rand.spinning ? 'disabled' : ''}>${ICON.dice}<span>${esc(s.startDraw)}</span></button>
-        `}
+      <div id="randFooter" class="modal-footer">
+        ${renderRandomizerFooterHtml(s)}
       </div>
     </div>`;
   }
@@ -1248,24 +1340,8 @@ function bindModalEvents() {
     try { await navigator.clipboard.writeText(e.currentTarget.dataset.copyAddr); showToast(T().copied); } catch {}
   });
 
-  document.querySelectorAll('[data-rand-w]').forEach((b) => { b.onclick = () => { state.rand.weighted = b.dataset.randW === '1'; renderModal(); }; });
-  document.querySelector('[data-action="rand-spin"]')?.addEventListener('click', spinRandomizer);
-  document.querySelector('[data-action="rand-skip"]')?.addEventListener('click', () => {
-    if (state.rand.winner) state.rand.skippedIds.add(state.rand.winner.id);
-    spinRandomizer();
-  });
-  document.querySelector('[data-action="rand-share"]')?.addEventListener('click', () => {
-    if (state.rand.winner) sharePlace(state.rand.winner, state.filter.travelMode);
-  });
-  document.querySelector('[data-action="rand-detail"]')?.addEventListener('click', () => {
-    if (state.rand.winner) {
-      state.selectedPlace = state.rand.winner;
-      state.detailMode = state.filter.travelMode;
-      state.detailShowHours = false;
-      state.modal = 'detail';
-      renderModal();
-    }
-  });
+  document.querySelectorAll('[data-rand-w]').forEach((b) => { b.onclick = () => { state.rand.weighted = b.dataset.randW === '1'; patchRandomizerDom(); }; });
+  bindRandomizerFooterEvents();
 }
 
 async function boot() {
