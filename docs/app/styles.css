@@ -1346,7 +1346,11 @@ input[type="range"] {
   border: 1px solid var(--hairline);
   background: var(--bg);
   margin: 12px 0 4px;
+  transition: transform 180ms var(--ease), border-color 180ms var(--ease);
 }
+
+.rand-preview.is-spinning { transform: scale(0.985); }
+.rand-preview.is-winner { border-color: var(--accent); }
 
 .rand-hero {
   height: 220px;
@@ -1361,8 +1365,23 @@ input[type="range"] {
   display: block;
 }
 
-.rand-body { padding: 14px 16px; }
-.rand-name { margin: 0 0 5px; font-size: 20px; font-weight: 900; line-height: 1.25; }
+.rand-body {
+  padding: 14px 16px;
+  min-height: 92px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.rand-name {
+  margin: 0 0 5px;
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .rand-meta {
   font-size: 13px;
   color: var(--text-2);
