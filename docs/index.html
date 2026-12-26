@@ -641,16 +641,16 @@
         <div class="section">
           <h2 class="section-title" data-zh="下載" data-en="Download">下載</h2>
           <div class="download-card">
-            <p class="download-info" id="downloadInfo">最新版 v1.3.4｜2026-12-26 發布｜APK 5.4 MB｜Android 9 以上 · arm64-v8a</p>
+            <p class="download-info" id="downloadInfo">最新版 v1.4.0｜2026-12-26 發布｜APK 5.4 MB｜Android 9 以上 · arm64-v8a</p>
             <div class="cta-row">
-              <a class="btn btn-primary" id="ctaDownload" href="https://github.com/corner-ming/ele-releases/releases/download/v1.3.4/ele-v1.3.4.apk" data-zh="直接下載 APK" data-en="Download APK">直接下載 APK</a>
+              <a class="btn btn-primary" id="ctaDownload" href="https://github.com/corner-ming/ele-releases/releases/download/v1.4.0/ele-v1.4.0.apk" data-zh="直接下載 APK" data-en="Download APK">直接下載 APK</a>
               <a class="btn btn-secondary" href="app/" data-zh="開啟網頁版（iOS / 電腦適用）" data-en="Open Web App (iOS / Desktop)">開啟網頁版（iOS / 電腦適用）</a>
               <a class="btn btn-secondary" href="https://github.com/corner-ming/ele-releases/releases" target="_blank" rel="noopener" data-zh="查看所有版本" data-en="All Releases">查看所有版本</a>
             </div>
             <p class="download-note" data-zh="本 APK 由開發者正式簽署（Direct 版），免 Google Play 即可直接安裝與更新；支援 Android 9.0（API 28）以上之 64 位元（arm64-v8a）裝置。" data-en="Signed direct-release APK ready to install without Google Play. Supports Android 9.0 (API 28)+ arm64-v8a devices.">本 APK 由開發者正式簽署（Direct 版），免 Google Play 即可直接安裝與更新；支援 Android 9.0（API 28）以上之 64 位元（arm64-v8a）裝置。</p>
             <details class="checksum">
               <summary data-zh="校驗資訊（SHA-256）" data-en="Checksum (SHA-256)">校驗資訊（SHA-256）</summary>
-              <code id="sha256">c42a582db0c42763114d0661a7b89c1c367ecb297c1d33cec0ed5259e0e6e92b</code>
+              <code id="sha256">d1a4cf80ac83a772be4b1f0353e10ba1157f2ef5ee7b8c0e8063fa8e1150bf11</code>
             </details>
           </div>
         </div>
@@ -779,6 +779,16 @@
           <h2 class="section-title" data-zh="更新紀錄" data-en="Changelog">更新紀錄</h2>
           <div class="cl-list">
             <article class="cl-card">
+              <div class="cl-head"><span class="cl-ver">v1.4.0</span><span class="cl-date">2026-12-26</span></div>
+              <ul id="cl-140">
+                <li data-zh="Dark Editorial Utility UI/UX 精修：保留紅黑導覽與品牌橘 #E1532C，新增高對比實心主按鈕 #C34225（白字對比約 5.09:1）、統一深色語意色票與清晰分隔線、全 App 互動元件達 48dp 無障礙觸控區、補齊探索列表與詳情頁底部手勢安全區，分類選取態加上勾選標示。" data-en="Dark Editorial Utility UI/UX polish: kept the red-black onboarding and brand orange #E1532C, added high-contrast primary CTA #C34225 (~5.09:1 with white text), unified dark semantic tokens &amp; crisp dividers, 48dp minimum touch targets across controls, improved gesture-bar safe area on Explore &amp; Detail, and added check icons on selected category chips.">Dark Editorial Utility UI/UX 精修：保留紅黑導覽與品牌橘 #E1532C，新增高對比實心主按鈕 #C34225（白字對比約 5.09:1）、統一深色語意色票與清晰分隔線、全 App 互動元件達 48dp 無障礙觸控區、補齊探索列表與詳情頁底部手勢安全區，分類選取態加上勾選標示。</li>
+                <li data-zh="詳情頁一鍵切換 Google 地圖資料：OpenStreetMap / Overture 等非 Google 圖資店家點進詳情頁後，可點擊「Google 地圖」即時查詢並來回切換檢視星級、評論數、價位、實景照與營業時間（具快取、來回切換免重查）。" data-en="One-tap Google Maps switch in Detail view: for OpenStreetMap / Overture venues, tap Google Maps to fetch and toggle between open data and full Google rating, reviews, price, photos, and hours with in-memory caching.">詳情頁一鍵切換 Google 地圖資料：OpenStreetMap / Overture 等非 Google 圖資店家點進詳情頁後，可點擊「Google 地圖」即時查詢並來回切換檢視星級、評論數、價位、實景照與營業時間（具快取、來回切換免重查）。</li>
+                <li data-zh="提高 Google Places 首次載入筆數：改為併行查詢 searchText、searchNearby(POPULARITY) 與 searchNearby(DISTANCE)，首次可載入約 40–55 間不重複 Google 店家並保留分頁續載。" data-en="Increased initial Google Places coverage by querying searchText, searchNearby(POPULARITY), and searchNearby(DISTANCE) in parallel (~40–55 unique Google venues on first load, plus pagination).">提高 Google Places 首次載入筆數：改為併行查詢 searchText、searchNearby(POPULARITY) 與 searchNearby(DISTANCE)，首次可載入約 40–55 間不重複 Google 店家並保留分頁續載。</li>
+                <li data-zh="跨頁資料透明度修正：導覽頁與設定頁共用本機離線圖資實際筆數；設定精靈明確標示「離線預覽」，避免與合併總數混淆。" data-en="Cross-screen data transparency: Onboarding and Settings share the live offline dataset row count, and Setup Wizard clearly labels its preview count as offline preview.">跨頁資料透明度修正：導覽頁與設定頁共用本機離線圖資實際筆數；設定精靈明確標示「離線預覽」，避免與合併總數混淆。</li>
+              </ul>
+            </article>
+
+            <article class="cl-card">
               <div class="cl-head"><span class="cl-ver">v1.3.4</span><span class="cl-date">2026-12-26</span></div>
               <ul id="cl-134">
                 <li data-zh="全新純色無光暈「餓」字明體印章 App Icon：淺色奶油白底／深色炭墨黑底自動切換，6 款印章色隨主題色同步更動，並支援 Android 13+ 單色圖示。" data-en="New pure-flat serif 「餓」 seal adaptive icons with automatic cream/obsidian light &amp; dark backgrounds, 6 dynamic accent icon aliases, and Android 13+ monochrome icon.">全新純色無光暈「餓」字明體印章 App Icon：淺色奶油白底／深色炭墨黑底自動切換，6 款印章色隨主題色同步更動，並支援 Android 13+ 單色圖示。</li>
@@ -791,15 +801,15 @@
               </ul>
             </article>
 
-            <article class="cl-card">
-              <div class="cl-head"><span class="cl-ver">v1.3.3</span><span class="cl-date">2026-12-26</span></div>
+            <details class="cl-card cl-older">
+              <summary><span>v1.3.3 · 2026-12-26</span><span style="color:var(--subtle); font-size:13px;" data-zh="展開" data-en="Expand">展開</span></summary>
               <ul>
                 <li data-zh="自動同步 Overture Maps 台灣離線餐飲圖資（約 28 萬筆），每日背景檢查更新並執行 SHA-256 校驗與原子替換。" data-en="Automatic daily sync of Overture Maps Taiwan offline database (~280k places) with SHA-256 verification and atomic swap.">自動同步 Overture Maps 台灣離線餐飲圖資（約 28 萬筆），每日背景檢查更新並執行 SHA-256 校驗與原子替換。</li>
                 <li data-zh="連鎖品牌 Logo 擴充至 400+ 家，預設料理封面圖池擴增為 90+ 張開源美食照。" data-en="Expanded ChainBrandCatalog to 400+ brands and default open-source food photo pool to 90+ images.">連鎖品牌 Logo 擴充至 400+ 家，預設料理封面圖池擴增為 90+ 張開源美食照。</li>
                 <li data-zh="無門檻免費疊加 OSM 與本機 Overture 離線圖資，並加入 Google searchText 營業中篩選與分頁。" data-en="Zero-threshold free OSM + Overture supplement merged with Google searchText openNow pagination.">無門檻免費疊加 OSM 與本機 Overture 離線圖資，並加入 Google searchText 營業中篩選與分頁。</li>
                 <li data-zh="新增 Apple 風格長按半詳細預覽與滑動同步收起浮動底欄。" data-en="Added Apple-style long-press Peek &amp; Pop preview and scroll-synced floating bottom bar collapse.">新增 Apple 風格長按半詳細預覽與滑動同步收起浮動底欄。</li>
               </ul>
-            </article>
+            </details>
 
             <details class="cl-card cl-older">
               <summary><span>v1.3.2 · 2026-12-26</span><span style="color:var(--subtle); font-size:13px;" data-zh="展開" data-en="Expand">展開</span></summary>
@@ -917,7 +927,7 @@
     let currentMode = 'walk';
     let currentCat = 'all';
     let lastPicked = null;
-    let latestMeta = { ver: 'v1.3.4', date: '2026-12-26', sizeMB: '5.3', sha: '460ea83f01d8a54fbdca8b029ffffa8d9ac836a67fd253ef06c650832c7c522f' };
+    let latestMeta = { ver: 'v1.4.0', date: '2026-12-26', sizeMB: '5.4', sha: 'd1a4cf80ac83a772be4b1f0353e10ba1157f2ef5ee7b8c0e8063fa8e1150bf11' };
 
     const VENUES = [
       { id: 'v1', zh: '一燈豚骨拉麵', en: 'Ittou Tonkotsu Ramen', cat: 'main', distM: 420, price: 280, rating: 4.6, reviews: 1240, open: 'open' },
