@@ -1,6 +1,8 @@
 import {
   ACCENT_COLORS,
-  DISTRICT_SEARCH_RADIUS_METERS,
+  BUDGET_MAX_UNLIMITED,
+  BUDGET_MIN_BOUND,
+  BUDGET_STEP_NTD,
   PLACE_CATEGORIES,
   PRESET_AREAS,
   SEAL_PATH_D,
@@ -30,6 +32,7 @@ import {
   fetchOsmNearby,
   fetchOvertureNearby,
   getOvertureMeta,
+  resolveWikimediaPhoto,
   searchPlacesFree
 } from './sources.js';
 
@@ -43,6 +46,7 @@ const state = {
   layout: 'list', // 'list' | 'grid'
   location: { ...PRESET_AREAS[0], label: PRESET_AREAS[0].zh, isGps: false },
   actualGpsLocation: null,
+  stableHotspotAnchor: { lat: PRESET_AREAS[0].lat, lng: PRESET_AREAS[0].lng },
   isLocating: false,
   filter: {
     query: '',
@@ -50,20 +54,27 @@ const state = {
     maxTravelMinutes: 12,
     fuzzyEnabled: true,
     fuzzyBufferMinutes: 2,
+    minBudgetNtd: BUDGET_MIN_BOUND,
+    maxBudgetNtd: BUDGET_MAX_UNLIMITED,
     placeCategory: smartDefaultCategory(),
     onlyOpen: true,
     sortPreset: 'WEIGHTED'
   },
   rawCandidates: [],
   ranked: [],
+  visibleLimit: 24,
+  resolvedPhotos: new Map(),
+  attemptedPhotoIds: new Set(),
   skippedSessionIds: new Set(),
   isLoading: false,
   activeSource: 'OVERTURE',
   overtureMeta: null,
   byokApiKey: '', // memory-only, cleared when tab closes
-  modal: null, // null | 'location' | 'filter' | 'detail' | 'randomizer' | 'peek'
+  modal: null, // null | 'location' | 'filter' | 'setup' | 'detail' | 'randomizer' | 'peek'
+  setupStep: 0,
   selectedPlace: null,
   detailMode: 'WALKING',
+  detailShowHours: false,
   rand: {
     weighted: true,
     spinning: false,
@@ -71,8 +82,6 @@ const state = {
     winner: null,
     skippedIds: new Set()
   },
-  placeSuggestions: [],
-  isSearchingPlaces: false,
   toast: null
 };
 
@@ -84,6 +93,7 @@ const ICON = {
   gps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
   tune: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
+  wizard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
   grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
   list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>',
   more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>',
@@ -91,17 +101,24 @@ const ICON = {
   share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>',
   eyeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>',
   close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
-  walk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4" r="2"/><path d="M13 8l-2 5 4 3v5M9 13l-2 8M11 11l-4 1"/></svg>',
   star: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
   phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.81.36 1.6.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c1.21.34 2 .58 2.81.7A2 2 0 0 1 22 16.92z"/></svg>',
   globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
-  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>'
+  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+  mode: {
+    WALKING: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4" r="2"/><path d="M13 8l-2 5 4 3v5M9 13l-2 8M11 11l-4 1"/></svg>',
+    CYCLING: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/></svg>',
+    SCOOTER: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="17" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M8.5 17h5l3-7h-4l-1.5 3.5H7.5"/><path d="M15 7h3l1 3"/></svg>',
+    DRIVING: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 16H9m10 0h3v-3.15a1 1 0 0 0-.84-.99L16 11l-2.7-3.6a1 1 0 0 0-.8-.4H5.24a2 2 0 0 0-1.8 1.1l-.8 1.63A6 6 0 0 0 2 12.42V16h2"/><circle cx="6.5" cy="16.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/></svg>',
+    TRANSIT: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="14" rx="2"/><path d="M4 11h16M8 17l-2 4M16 17l2 4"/><circle cx="8" cy="14" r="1" fill="currentColor"/><circle cx="16" cy="14" r="1" fill="currentColor"/></svg>'
+  }
 };
 
 const T = () => STRINGS[state.lang];
 const isEn = () => state.lang === 'en';
 const isDistrictMode = () => !state.location.isGps;
 const travelOrigin = () => state.actualGpsLocation || state.location;
+const modeIcon = (modeId) => ICON.mode[modeId] || ICON.mode.WALKING;
 
 function esc(str) {
   return String(str ?? '')
@@ -109,6 +126,13 @@ function esc(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function formatBudgetRange(minN, maxN) {
+  if (minN <= BUDGET_MIN_BOUND && maxN >= BUDGET_MAX_UNLIMITED) return isEn() ? 'Any budget' : '不限預算';
+  if (minN <= BUDGET_MIN_BOUND) return isEn() ? `≤ $${maxN}` : `$${maxN} 以下`;
+  if (maxN >= BUDGET_MAX_UNLIMITED) return isEn() ? `≥ $${minN}` : `$${minN} 以上`;
+  return `$${minN} – $${maxN}`;
 }
 
 function sealSvg(cls = 'seal-icon') {
@@ -135,10 +159,7 @@ function isEffectiveDark() {
 
 function hexToRgba(hex, alpha) {
   const c = hex.replace('#', '');
-  const r = parseInt(c.slice(0, 2), 16);
-  const g = parseInt(c.slice(2, 4), 16);
-  const b = parseInt(c.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  return `rgba(${parseInt(c.slice(0, 2), 16)}, ${parseInt(c.slice(2, 4), 16)}, ${parseInt(c.slice(4, 6), 16)}, ${alpha})`;
 }
 
 let toastTimer = null;
@@ -146,10 +167,7 @@ function showToast(text, undoLabel = null, onUndo = null) {
   clearTimeout(toastTimer);
   state.toast = { text, undoLabel, onUndo };
   renderToast();
-  toastTimer = setTimeout(() => {
-    state.toast = null;
-    renderToast();
-  }, undoLabel ? 4200 : 2600);
+  toastTimer = setTimeout(() => { state.toast = null; renderToast(); }, undoLabel ? 4200 : 2600);
 }
 
 function renderToast() {
@@ -171,31 +189,42 @@ function renderToast() {
 }
 
 function rerank() {
-  state.ranked = filterAndRank(
-    state.rawCandidates,
-    state.filter,
-    state.skippedSessionIds,
-    isDistrictMode()
-  );
+  state.ranked = filterAndRank(state.rawCandidates, state.filter, state.skippedSessionIds, isDistrictMode());
+}
+
+// Lazily enrich visible non-chain cards with Wikimedia Commons real photos (zero cost, CORS-safe)
+function enrichVisiblePhotos() {
+  const slice = state.ranked.slice(0, state.visibleLimit);
+  let pending = 0;
+  for (const r of slice) {
+    if (pending >= 6) break;
+    if (r.realPhotoUrl || state.resolvedPhotos.has(r.id) || state.attemptedPhotoIds.has(r.id)) continue;
+    if (matchChainBrand(r.name)?.logoUrl) continue;
+    state.attemptedPhotoIds.add(r.id);
+    pending++;
+    resolveWikimediaPhoto(r.name).then((url) => {
+      if (url) {
+        state.resolvedPhotos.set(r.id, url);
+        const imgEl = document.querySelector(`[data-cover-id="${CSS.escape(r.id)}"]`);
+        if (imgEl && imgEl.tagName === 'IMG') imgEl.src = url;
+      }
+    });
+  }
 }
 
 let fetchSeq = 0;
 async function loadRestaurants() {
   const seq = ++fetchSeq;
   state.isLoading = true;
+  state.visibleLimit = 24;
   renderApp();
 
   const origin = state.location;
   const distMode = isDistrictMode();
-  const radius = searchRadiusMeters(
-    state.filter.travelMode,
-    state.filter.maxTravelMinutes,
-    state.filter.fuzzyBufferMinutes,
-    distMode
-  );
+  const radius = searchRadiusMeters(state.filter.travelMode, state.filter.maxTravelMinutes, state.filter.fuzzyBufferMinutes, distMode);
 
   const [ovList, osmList, gpList] = await Promise.all([
-    fetchOvertureNearby(origin, radius, 140),
+    fetchOvertureNearby(origin, radius, 160),
     fetchOsmNearby(origin, radius),
     state.byokApiKey
       ? fetchGooglePlacesByok(state.byokApiKey, origin, radius, state.filter.placeCategory, state.filter.onlyOpen, isEn()).catch(() => [])
@@ -210,6 +239,7 @@ async function loadRestaurants() {
   state.isLoading = false;
   rerank();
   renderApp();
+  enrichVisiblePhotos();
 
   if (TRAVEL_MODES[state.filter.travelMode]?.osrm && withEst.length) {
     const refined = await refineWithOsrm(travelOrigin(), withEst, state.filter.travelMode);
@@ -228,17 +258,13 @@ function requestGps(silent = false) {
   if (!silent) { state.isLocating = true; renderApp(); renderModal(); }
   navigator.geolocation.getCurrentPosition(
     (pos) => {
-      const gps = {
-        lat: pos.coords.latitude,
-        lng: pos.coords.longitude,
-        label: isEn() ? 'Current GPS' : '目前位置',
-        isGps: true
-      };
+      const gps = { lat: pos.coords.latitude, lng: pos.coords.longitude, label: isEn() ? 'Current GPS' : '目前位置', isGps: true };
       state.actualGpsLocation = gps;
+      state.stableHotspotAnchor = { lat: gps.lat, lng: gps.lng };
       state.isLocating = false;
       if (!silent) {
         state.location = gps;
-        state.modal = null;
+        if (state.modal === 'location') state.modal = null;
         loadRestaurants();
         renderModal();
       } else if (isDistrictMode() && state.rawCandidates.length) {
@@ -257,6 +283,16 @@ function requestGps(silent = false) {
     },
     { enableHighAccuracy: true, timeout: 7000, maximumAge: 60000 }
   );
+}
+
+function cancelDistrictSelection() {
+  if (state.actualGpsLocation) {
+    state.location = state.actualGpsLocation;
+    loadRestaurants();
+    renderModal();
+  } else {
+    requestGps(false);
+  }
 }
 
 function statusMeta(r) {
@@ -281,7 +317,23 @@ function renderVisualHtml(place, isCompact = true) {
       <span class="monogram" style="font-size:${fSize}px">${esc(brand.monogram)}</span>
     </div>`;
   }
-  return `<img class="cover-photo" src="${esc(place.fallbackPhotoUrl)}" alt="${esc(place.name)}" loading="lazy" />`;
+  const coverUrl = state.resolvedPhotos.get(place.id) || place.realPhotoUrl || place.fallbackPhotoUrl;
+  return `<img class="cover-photo" data-cover-id="${esc(place.id)}" src="${esc(coverUrl)}" alt="${esc(place.name)}" loading="lazy" />`;
+}
+
+function renderHotspotGridHtml(s) {
+  const hotspots = nearestPresetAreas(state.stableHotspotAnchor, 6);
+  return `<div class="hotspot-grid">
+    ${hotspots.map(({ area, dist }) => {
+      const label = isEn() ? area.en : area.zh;
+      const dText = dist > 350000 ? '' : (dist < 150 ? s.nearbyLabel : (dist < 1000 ? `${Math.max(100, Math.round(dist / 50) * 50)} m` : (dist < 10000 ? `${(dist / 1000).toFixed(1)} km` : `${Math.round(dist / 1000)} km`)));
+      const active = !state.location.isGps && state.location.label === label;
+      return `<button type="button" class="hotspot-btn ${active ? 'active' : ''}" data-pick-area="${area.id}">
+        <span class="name">${esc(label)}${active ? ' ✕' : ''}</span>
+        ${dText ? `<span class="dist tabular">${esc(dText)}</span>` : ''}
+      </button>`;
+    }).join('')}
+  </div>`;
 }
 
 function renderApp() {
@@ -362,7 +414,7 @@ function renderExploreHtml(s, mode, cat) {
 
   const sourceText = state.activeSource === 'GOOGLE_PLACES'
     ? 'Google BYOK + Overture'
-    : (state.activeSource === 'OVERTURE' ? 'Overture 280k + OSM' : (state.activeSource === 'OSM' ? 'OpenStreetMap' : 'Overture'));
+    : (state.activeSource === 'OVERTURE' ? 'Overture 260k + OSM' : (state.activeSource === 'OSM' ? 'OpenStreetMap' : 'Overture'));
 
   let bodyHtml = '';
   if (state.isLoading) {
@@ -374,9 +426,14 @@ function renderExploreHtml(s, mode, cat) {
       <button type="button" class="btn-primary" data-action="relax-filters">${esc(s.relaxBtn)}</button>
     </div>`;
   } else {
+    const shown = state.ranked.slice(0, state.visibleLimit);
+    const hasMore = state.ranked.length > state.visibleLimit;
     bodyHtml = `<div class="venue-container ${state.layout}">
-      ${state.ranked.map((r) => renderVenueCard(r, s)).join('')}
-    </div>`;
+      ${shown.map((r) => renderVenueCard(r, s)).join('')}
+    </div>
+    ${hasMore ? `<div style="text-align:center;margin-top:20px">
+      <button type="button" class="btn-secondary" data-action="show-more">${isEn() ? `Load more (${state.ranked.length - state.visibleLimit} left)` : `顯示更多（還有 ${state.ranked.length - state.visibleLimit} 間）`}</button>
+    </div>` : ''}`;
   }
 
   return `
@@ -390,6 +447,7 @@ function renderExploreHtml(s, mode, cat) {
           ${ICON.search}
           <input id="searchInput" type="search" value="${esc(state.filter.query)}" placeholder="${esc(s.searchPh)}" autocomplete="off" />
         </div>
+        <button type="button" class="icon-btn" data-action="open-setup" title="${isEn() ? 'Setup' : '條件精靈'}">${ICON.wizard}</button>
         <button type="button" class="icon-btn" data-action="toggle-layout" title="${state.layout === 'list' ? 'Grid' : 'List'}">
           ${state.layout === 'list' ? ICON.grid : ICON.list}
         </button>
@@ -417,7 +475,7 @@ function renderExploreHtml(s, mode, cat) {
     ${isDistrictMode() ? `
       <div class="info-banner">
         <span>${esc(s.districtNotice(state.location.label))}</span>
-        <button type="button" class="text-link-btn" data-action="use-gps">${esc(s.useGps)}</button>
+        <button type="button" class="text-link-btn" data-action="cancel-district">${state.actualGpsLocation ? (isEn() ? 'Back to GPS' : '回到 GPS') : esc(s.useGps)}</button>
       </div>
     ` : ''}
 
@@ -428,6 +486,7 @@ function renderExploreHtml(s, mode, cat) {
 function renderVenueCard(r, s) {
   const isGrid = state.layout === 'grid';
   const st = statusMeta(r);
+  const mIcon = modeIcon(state.filter.travelMode);
   return `<article class="venue-card ${isGrid ? 'is-grid' : 'is-list'}" data-open-detail="${esc(r.id)}">
     <div class="card-media">
       ${renderVisualHtml(r, true)}
@@ -448,7 +507,7 @@ function renderVenueCard(r, s) {
         </div>
       </div>
       <div class="card-bottom-row">
-        <span class="travel-text">${ICON.walk} ${s.minShort(r.travelMinutes)} · ${formatDistance(r.distanceMeters)}</span>
+        <span class="travel-text">${mIcon} ${s.minShort(r.travelMinutes)} · ${formatDistance(r.distanceMeters)}</span>
         <span class="status-tag ${st.cls}">${esc(st.text)}</span>
       </div>
     </div>
@@ -458,7 +517,7 @@ function renderVenueCard(r, s) {
 function renderSettingsHtml(s) {
   const meta = state.overtureMeta;
   const ovText = meta
-    ? `${meta.release} · ${Number(meta.rowCount).toLocaleString()} ${isEn() ? 'places' : '筆'}`
+    ? `${meta.release} · ${Number(meta.rowCount).toLocaleString()} ${isEn() ? 'places' : '筆'}${meta.photosCount ? ` · ${meta.photosCount} ${isEn() ? 'photos' : '張實圖'}` : ''}`
     : (isEn() ? 'Connected (GitHub Pages tiles)' : '已連線（GitHub Pages 分塊圖資）');
 
   return `
@@ -540,13 +599,8 @@ function bindAppEvents() {
   document.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.nav;
-      if (state.tab === target) {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      } else {
-        state.tab = target;
-        renderApp();
-        window.scrollTo({ top: 0, behavior: 'instant' });
-      }
+      if (state.tab === target) window.scrollTo({ top: 0, behavior: 'smooth' });
+      else { state.tab = target; renderApp(); window.scrollTo({ top: 0, behavior: 'instant' }); }
     });
   });
 
@@ -555,8 +609,10 @@ function bindAppEvents() {
     searchInput.addEventListener('input', (e) => {
       const pos = e.target.selectionStart;
       state.filter.query = e.target.value;
+      state.visibleLimit = 24;
       rerank();
       renderApp();
+      enrichVisiblePhotos();
       const restored = document.getElementById('searchInput');
       if (restored) { restored.focus(); restored.setSelectionRange(pos, pos); }
     });
@@ -565,9 +621,10 @@ function bindAppEvents() {
   document.querySelectorAll('[data-cat]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.filter.placeCategory = btn.dataset.cat;
+      state.visibleLimit = 24;
       rerank();
       if (state.byokApiKey) loadRestaurants();
-      else renderApp();
+      else { renderApp(); enrichVisiblePhotos(); }
     });
   });
 
@@ -583,33 +640,38 @@ function bindAppEvents() {
     });
   });
 
-  document.querySelector('[data-action="open-location"]')?.addEventListener('click', () => {
-    state.modal = 'location';
-    state.placeSuggestions = [];
-    renderModal();
-  });
   document.querySelectorAll('[data-action="open-location"]').forEach((el) => {
-    el.onclick = () => { state.modal = 'location'; state.placeSuggestions = []; renderModal(); };
+    el.onclick = () => { state.modal = 'location'; renderModal(); };
   });
   document.querySelectorAll('[data-action="open-filter"]').forEach((el) => {
     el.onclick = () => { state.modal = 'filter'; renderModal(); };
+  });
+  document.querySelector('[data-action="open-setup"]')?.addEventListener('click', () => {
+    state.setupStep = 0;
+    state.modal = 'setup';
+    renderModal();
   });
   document.querySelector('[data-action="toggle-layout"]')?.addEventListener('click', () => {
     state.layout = state.layout === 'list' ? 'grid' : 'list';
     renderApp();
   });
-  document.querySelector('[data-action="use-gps"]')?.addEventListener('click', () => requestGps(false));
+  document.querySelector('[data-action="show-more"]')?.addEventListener('click', () => {
+    state.visibleLimit += 24;
+    renderApp();
+    enrichVisiblePhotos();
+  });
+  document.querySelector('[data-action="cancel-district"]')?.addEventListener('click', cancelDistrictSelection);
   document.querySelector('[data-action="relax-filters"]')?.addEventListener('click', () => {
     state.filter.query = '';
     state.filter.placeCategory = 'ALL';
     state.filter.onlyOpen = false;
+    state.filter.minBudgetNtd = BUDGET_MIN_BOUND;
+    state.filter.maxBudgetNtd = BUDGET_MAX_UNLIMITED;
     state.filter.maxTravelMinutes = Math.min(45, state.filter.maxTravelMinutes + 10);
     loadRestaurants();
   });
 
-  document.querySelectorAll('[data-action="open-randomizer"]').forEach((el) => {
-    el.onclick = () => openRandomizer();
-  });
+  document.querySelectorAll('[data-action="open-randomizer"]').forEach((el) => { el.onclick = () => openRandomizer(); });
 
   document.querySelectorAll('[data-open-peek]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
@@ -625,33 +687,25 @@ function bindAppEvents() {
       if (place) {
         state.selectedPlace = place;
         state.detailMode = state.filter.travelMode;
+        state.detailShowHours = false;
         state.modal = 'detail';
         renderModal();
       }
     });
   });
 
-  // Settings
   document.querySelectorAll('[data-set-theme]').forEach((btn) => {
     btn.addEventListener('click', () => { state.theme = btn.dataset.setTheme; applyTheme(); renderApp(); });
   });
-  document.querySelector('[data-action="toggle-oled"]')?.addEventListener('click', () => {
-    state.oled = !state.oled;
-    applyTheme();
-    renderApp();
-  });
+  document.querySelector('[data-action="toggle-oled"]')?.addEventListener('click', () => { state.oled = !state.oled; applyTheme(); renderApp(); });
   document.querySelectorAll('[data-set-accent]').forEach((btn) => {
     btn.addEventListener('click', () => { state.accent = btn.dataset.setAccent; applyTheme(); renderApp(); });
   });
   document.querySelectorAll('[data-set-lang]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.lang = btn.dataset.setLang;
-      renderApp();
-    });
+    btn.addEventListener('click', () => { state.lang = btn.dataset.setLang; renderApp(); });
   });
   document.querySelector('[data-action="save-byok"]')?.addEventListener('click', () => {
-    const val = document.getElementById('byokInput')?.value?.trim() || '';
-    state.byokApiKey = val;
+    state.byokApiKey = document.getElementById('byokInput')?.value?.trim() || '';
     showToast(isEn() ? 'Session API key applied' : '已套用本次瀏覽 API Key');
     loadRestaurants();
   });
@@ -676,16 +730,14 @@ function skipPlaceForSession(place) {
 }
 
 async function sharePlace(place, modeId) {
-  const blob = await generateShareCardBlob(place, modeId, state.accent, isEffectiveDark(), isEn());
+  const resolvedPhoto = state.resolvedPhotos.get(place.id) || place.realPhotoUrl || null;
+  const blob = await generateShareCardBlob(place, modeId, state.accent, isEffectiveDark(), isEn(), resolvedPhoto);
   const mode = TRAVEL_MODES[modeId] || TRAVEL_MODES.WALKING;
   const text = `${isEn() ? 'Ele Pick' : '《餓了》推薦'}：${place.name} · ${isEn() ? mode.en : mode.zh} ${place.travelMinutes}${isEn() ? 'm' : '分'} · ${buildMapsViewUrl(place)}`;
   if (blob && navigator.canShare) {
     const file = new File([blob], 'ele-pick.png', { type: 'image/png' });
     if (navigator.canShare({ files: [file] })) {
-      try {
-        await navigator.share({ files: [file], title: place.name, text });
-        return;
-      } catch { /* user cancelled or fallback */ }
+      try { await navigator.share({ files: [file], title: place.name, text }); return; } catch {}
     }
   }
   if (blob) {
@@ -715,19 +767,14 @@ function openRandomizer() {
 
 async function spinRandomizer() {
   if (state.rand.spinning) return;
-  const pool = state.ranked.filter((c) => !state.rand.skippedIds.has(c.id));
-  if (!pool.length) {
-    state.rand.skippedIds = new Set();
-  }
-  const effective = state.ranked.filter((c) => !state.rand.skippedIds.has(c.id));
+  let effective = state.ranked.filter((c) => !state.rand.skippedIds.has(c.id));
+  if (!effective.length) { state.rand.skippedIds = new Set(); effective = state.ranked; }
   const chosen = pickRandom(effective, state.rand.weighted);
   if (!chosen) return;
   state.rand.spinning = true;
   state.rand.winner = null;
   renderModal();
-
-  const steps = 12;
-  for (let i = 0; i < steps; i++) {
+  for (let i = 0; i < 12; i++) {
     state.rand.shown = effective[i % effective.length];
     renderModal();
     if (navigator.vibrate) try { navigator.vibrate(10); } catch {}
@@ -740,6 +787,22 @@ async function spinRandomizer() {
   renderModal();
 }
 
+function renderBudgetControls(f) {
+  return `
+    <div class="field-label"><span>${isEn() ? 'Budget Range' : '預算範圍'}</span><span id="fBudgetVal" class="tabular" style="color:var(--accent)">${esc(formatBudgetRange(f.minBudgetNtd, f.maxBudgetNtd))}</span></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <label style="font-size:11.5px;color:var(--text-3);display:flex;flex-direction:column;gap:4px">
+        ${isEn() ? 'Min (NT$)' : '下限 (元)'}
+        <input id="fMinBudget" type="range" min="${BUDGET_MIN_BOUND}" max="${BUDGET_MAX_UNLIMITED - BUDGET_STEP_NTD}" step="${BUDGET_STEP_NTD}" value="${f.minBudgetNtd}" />
+      </label>
+      <label style="font-size:11.5px;color:var(--text-3);display:flex;flex-direction:column;gap:4px">
+        ${isEn() ? 'Max (NT$)' : '上限 (元)'}
+        <input id="fMaxBudget" type="range" min="${BUDGET_STEP_NTD}" max="${BUDGET_MAX_UNLIMITED}" step="${BUDGET_STEP_NTD}" value="${f.maxBudgetNtd}" />
+      </label>
+    </div>
+  `;
+}
+
 function renderModal() {
   const root = document.getElementById('modalRoot');
   if (!state.modal) { root.innerHTML = ''; return; }
@@ -747,7 +810,6 @@ function renderModal() {
   let inner = '';
 
   if (state.modal === 'location') {
-    const hotspots = nearestPresetAreas(travelOrigin(), 6);
     inner = `<div class="modal-card">
       <div class="modal-header">
         <h2>${esc(s.chooseLoc)}</h2>
@@ -758,17 +820,54 @@ function renderModal() {
         <input id="placeQueryInput" class="text-input" type="search" placeholder="${esc(s.placePh)}" autocomplete="off" />
         <div id="placeSugBox"></div>
         <div class="field-label" style="margin:4px 0 0">${esc(s.nearbyHotspots)}</div>
-        <div class="hotspot-grid">
-          ${hotspots.map(({ area, dist }) => {
-            const label = isEn() ? area.en : area.zh;
-            const dText = dist > 350000 ? '' : (dist < 150 ? s.nearbyLabel : (dist < 1000 ? `${Math.max(100, Math.round(dist / 50) * 50)} m` : (dist < 10000 ? `${(dist / 1000).toFixed(1)} km` : `${Math.round(dist / 1000)} km`)));
-            const active = !state.location.isGps && state.location.label === label;
-            return `<button type="button" class="hotspot-btn ${active ? 'active' : ''}" data-pick-area="${area.id}">
-              <span class="name">${esc(label)}</span>
-              ${dText ? `<span class="dist tabular">${esc(dText)}</span>` : ''}
-            </button>`;
-          }).join('')}
+        ${renderHotspotGridHtml(s)}
+      </div>
+    </div>`;
+  } else if (state.modal === 'setup') {
+    const stepPages = isDistrictMode() ? [0, 2] : [0, 1, 2];
+    const safeIdx = Math.min(state.setupStep, stepPages.length - 1);
+    const activePage = stepPages[safeIdx];
+    const f = state.filter;
+    let body = '';
+    if (activePage === 0) {
+      body = `
+        <p style="margin:0 0 12px;font-size:13px;color:var(--text-2)">${isEn() ? 'Tap a hotspot to browse directly (tap again to cancel back to GPS).' : '點選商圈可直接瀏覽該區店家（再點一次可取消回到 GPS）。'}</p>
+        <button type="button" class="btn-primary" style="width:100%;margin-bottom:12px" data-action="modal-gps">${ICON.gps}<span>${esc(state.isLocating ? s.locating : s.useGps)}</span></button>
+        <div class="field-label" style="margin-top:0">${esc(s.nearbyHotspots)}</div>
+        ${renderHotspotGridHtml(s)}
+      `;
+    } else if (activePage === 1) {
+      body = `
+        <div class="field-label">${esc(s.travelMode)}</div>
+        <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px">
+          ${Object.values(TRAVEL_MODES).map((m) => `
+            <button type="button" class="cat-tile ${f.travelMode === m.id ? 'active' : ''}" style="height:44px;font-size:12px;flex-direction:column;gap:2px" data-f-mode="${m.id}">${modeIcon(m.id).replace('<svg ', '<svg width="16" height="16" ')}<span>${esc(isEn() ? m.en : m.zh)}</span></button>
+          `).join('')}
         </div>
+        <div class="field-label"><span>${esc(s.maxTime)}</span><span id="fTimeVal" class="tabular" style="color:var(--accent)">${f.maxTravelMinutes} ${isEn() ? 'min' : '分鐘'}</span></div>
+        <div class="range-row"><input id="fTimeSlider" type="range" min="3" max="45" value="${f.maxTravelMinutes}" /></div>
+      `;
+    } else {
+      body = `
+        <div class="field-label">${esc(s.category)}</div>
+        <div class="cat-grid-row cols-3">${['ALL', 'MEAL', 'DRINKS'].map((id) => `<button type="button" class="cat-tile ${f.placeCategory === id ? 'active' : ''}" data-f-cat="${id}">${esc(isEn() ? PLACE_CATEGORIES[id].en : PLACE_CATEGORIES[id].zh)}</button>`).join('')}</div>
+        <div class="cat-grid-row cols-2">${['BREAKFAST', 'CAFE_DESSERT'].map((id) => `<button type="button" class="cat-tile ${f.placeCategory === id ? 'active' : ''}" data-f-cat="${id}">${esc(isEn() ? PLACE_CATEGORIES[id].en : PLACE_CATEGORIES[id].zh)}</button>`).join('')}</div>
+        <div class="cat-grid-row cols-2">${['SNACK_DRINK', 'LATE_NIGHT'].map((id) => `<button type="button" class="cat-tile ${f.placeCategory === id ? 'active' : ''}" data-f-cat="${id}">${esc(isEn() ? PLACE_CATEGORIES[id].en : PLACE_CATEGORIES[id].zh)}</button>`).join('')}</div>
+        ${renderBudgetControls(f)}
+      `;
+    }
+    inner = `<div class="modal-card">
+      <div class="modal-header">
+        <h2>${isEn() ? `Quick Setup (${safeIdx + 1}/${stepPages.length})` : `條件精靈（${safeIdx + 1}/${stepPages.length}）`}</h2>
+        <button type="button" class="mini-icon-btn" data-close-modal>${ICON.close}</button>
+      </div>
+      <div class="modal-body">${body}</div>
+      <div class="modal-footer">
+        ${safeIdx > 0 ? `<button type="button" class="btn-secondary" data-action="setup-prev">${isEn() ? 'Back' : '上一步'}</button>` : ''}
+        ${safeIdx < stepPages.length - 1
+          ? `<button type="button" class="btn-primary" style="flex:1" data-action="setup-next">${isEn() ? 'Next' : '下一步'}</button>`
+          : `<button type="button" class="btn-secondary" data-action="setup-list">${isEn() ? 'View List' : '查看名單'}</button>
+             <button type="button" class="btn-primary" style="flex:1" data-action="setup-draw">${ICON.dice}<span>${esc(s.drawBtn)}</span></button>`}
       </div>
     </div>`;
   } else if (state.modal === 'filter') {
@@ -782,7 +881,7 @@ function renderModal() {
         <div class="field-label">${esc(s.travelMode)}</div>
         <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px">
           ${Object.values(TRAVEL_MODES).map((m) => `
-            <button type="button" class="cat-tile ${f.travelMode === m.id ? 'active' : ''}" style="height:40px;font-size:12px" data-f-mode="${m.id}">${esc(isEn() ? m.en : m.zh)}</button>
+            <button type="button" class="cat-tile ${f.travelMode === m.id ? 'active' : ''}" style="height:44px;font-size:11.5px;flex-direction:column;gap:2px" data-f-mode="${m.id}">${modeIcon(m.id).replace('<svg ', '<svg width="16" height="16" ')}<span>${esc(isEn() ? m.en : m.zh)}</span></button>
           `).join('')}
         </div>
 
@@ -800,15 +899,11 @@ function renderModal() {
         `}
 
         <div class="field-label">${esc(s.category)}</div>
-        <div class="cat-grid-row cols-3">
-          ${['ALL', 'MEAL', 'DRINKS'].map((id) => `<button type="button" class="cat-tile ${f.placeCategory === id ? 'active' : ''}" data-f-cat="${id}">${esc(isEn() ? PLACE_CATEGORIES[id].en : PLACE_CATEGORIES[id].zh)}</button>`).join('')}
-        </div>
-        <div class="cat-grid-row cols-2">
-          ${['BREAKFAST', 'CAFE_DESSERT'].map((id) => `<button type="button" class="cat-tile ${f.placeCategory === id ? 'active' : ''}" data-f-cat="${id}">${esc(isEn() ? PLACE_CATEGORIES[id].en : PLACE_CATEGORIES[id].zh)}</button>`).join('')}
-        </div>
-        <div class="cat-grid-row cols-2">
-          ${['SNACK_DRINK', 'LATE_NIGHT'].map((id) => `<button type="button" class="cat-tile ${f.placeCategory === id ? 'active' : ''}" data-f-cat="${id}">${esc(isEn() ? PLACE_CATEGORIES[id].en : PLACE_CATEGORIES[id].zh)}</button>`).join('')}
-        </div>
+        <div class="cat-grid-row cols-3">${['ALL', 'MEAL', 'DRINKS'].map((id) => `<button type="button" class="cat-tile ${f.placeCategory === id ? 'active' : ''}" data-f-cat="${id}">${esc(isEn() ? PLACE_CATEGORIES[id].en : PLACE_CATEGORIES[id].zh)}</button>`).join('')}</div>
+        <div class="cat-grid-row cols-2">${['BREAKFAST', 'CAFE_DESSERT'].map((id) => `<button type="button" class="cat-tile ${f.placeCategory === id ? 'active' : ''}" data-f-cat="${id}">${esc(isEn() ? PLACE_CATEGORIES[id].en : PLACE_CATEGORIES[id].zh)}</button>`).join('')}</div>
+        <div class="cat-grid-row cols-2">${['SNACK_DRINK', 'LATE_NIGHT'].map((id) => `<button type="button" class="cat-tile ${f.placeCategory === id ? 'active' : ''}" data-f-cat="${id}">${esc(isEn() ? PLACE_CATEGORIES[id].en : PLACE_CATEGORIES[id].zh)}</button>`).join('')}</div>
+
+        ${renderBudgetControls(f)}
 
         <div class="field-label">${esc(s.sortLabel)}</div>
         <div style="display:flex;flex-wrap:wrap;gap:6px">
@@ -848,6 +943,7 @@ function renderModal() {
     const est = estimateTravel(travelOrigin().lat, travelOrigin().lng, p.lat, p.lng, state.detailMode);
     const showDist = state.detailMode === state.filter.travelMode && p.isRouteVerified ? p.distanceMeters : est.distanceMeters;
     const showMin = state.detailMode === state.filter.travelMode && p.isRouteVerified ? p.travelMinutes : est.travelMinutes;
+    const st = statusMeta(p);
     const bd = p.scoreBreakdown || { totalScore: 0, timeScore: 0, ratingScore: 0, popularityScore: 0, budgetScore: 0, availabilityScore: 0 };
     const bars = [
       [s.wTime, bd.timeScore, 'var(--accent)'],
@@ -870,17 +966,23 @@ function renderModal() {
       <div class="modal-body" style="display:flex;flex-direction:column;gap:14px">
         <div>
           <h2 style="margin:0 0 6px;font-size:22px;font-weight:900">${esc(p.name)}</h2>
-          <div class="card-meta-line" style="font-size:13px">
+          <div class="card-meta-line" style="font-size:13px;flex-wrap:wrap">
             ${p.rating ? `<span style="color:var(--gold)">★ <b>${p.rating.toFixed(1)}</b> (${p.reviewCount})</span><span>·</span>` : ''}
             <span>${esc(p.category)}</span>
             <span>·</span>
             <span class="tabular"><b>${s.minShort(showMin)} · ${formatDistance(showDist)}</b></span>
+            <span>·</span>
+            <span class="status-tag ${st.cls}">${esc(st.text)}</span>
           </div>
+          ${(p.dineIn === true || p.takeout === true) ? `<div style="display:flex;gap:6px;margin-top:8px">
+            ${p.dineIn === true ? `<span class="fuzzy-tag" style="background:var(--subtle);color:var(--text-2)">${isEn() ? 'Dine-in' : '可內用'}</span>` : ''}
+            ${p.takeout === true ? `<span class="fuzzy-tag" style="background:var(--subtle);color:var(--text-2)">${isEn() ? 'Takeout' : '可外帶'}</span>` : ''}
+          </div>` : ''}
         </div>
 
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           ${Object.values(TRAVEL_MODES).map((m) => `
-            <button type="button" class="chip ${state.detailMode === m.id ? 'active' : ''}" data-d-mode="${m.id}">${esc(isEn() ? m.en : m.zh)}</button>
+            <button type="button" class="chip ${state.detailMode === m.id ? 'active' : ''}" data-d-mode="${m.id}">${modeIcon(m.id).replace('<svg ', '<svg width="14" height="14" ')}${esc(isEn() ? m.en : m.zh)}</button>
           `).join('')}
         </div>
 
@@ -901,6 +1003,10 @@ function renderModal() {
         ${p.address ? `<div style="font-size:13.5px;color:var(--text-2);cursor:pointer" data-copy-addr="${esc(p.address)}">${ICON.pin.replace('<svg ', '<svg width="14" height="14" style="vertical-align:-2px;margin-right:6px" ')}${esc(p.address)}</div>` : ''}
         ${p.phone ? `<a href="tel:${esc(p.phone)}" style="font-size:13.5px;color:var(--accent);text-decoration:none;font-weight:600">${ICON.phone.replace('<svg ', '<svg width="14" height="14" style="vertical-align:-2px;margin-right:6px" ')}${esc(p.phone)}</a>` : ''}
         ${p.websiteUrl ? `<a href="${esc(p.websiteUrl)}" target="_blank" rel="noopener" style="font-size:13.5px;color:var(--accent);text-decoration:none;font-weight:600">${ICON.globe.replace('<svg ', '<svg width="14" height="14" style="vertical-align:-2px;margin-right:6px" ')}${isEn() ? 'Website / Booking' : '官方網站 / 訂位頁'}</a>` : ''}
+        ${p.weeklyHours?.length ? `<div>
+          <button type="button" style="font-size:13px;font-weight:600;color:var(--text-2)" data-action="toggle-hours">${isEn() ? 'Opening Hours' : '營業時間'} ${state.detailShowHours ? '▴' : '▾'}</button>
+          ${state.detailShowHours ? `<div style="margin-top:6px;font-size:12.5px;color:var(--text-3);line-height:1.6">${p.weeklyHours.map((h) => `<div>${esc(h)}</div>`).join('')}</div>` : ''}
+        </div>` : ''}
 
         <button type="button" class="btn-danger-soft" data-action="detail-skip">${ICON.eyeOff}<span>${esc(s.skipSession)}</span></button>
       </div>
@@ -928,7 +1034,7 @@ function renderModal() {
               <h3 class="rand-name">${esc(shown.name)}</h3>
               <div class="rand-meta">
                 <span>${esc(shown.category)}</span><span>·</span>
-                <span class="tabular"><b>${s.minShort(shown.travelMinutes)} · ${formatDistance(shown.distanceMeters)}</b></span>
+                <span class="tabular" style="display:inline-flex;align-items:center;gap:4px">${modeIcon(state.filter.travelMode).replace('<svg ', '<svg width="14" height="14" ')}<b>${s.minShort(shown.travelMinutes)} · ${formatDistance(shown.distanceMeters)}</b></span>
               </div>
             </div>
           </div>
@@ -955,18 +1061,20 @@ function bindModalEvents() {
   document.getElementById('modalBackdrop')?.addEventListener('click', (e) => {
     if (e.target.id === 'modalBackdrop') { state.modal = null; renderModal(); }
   });
-  document.querySelectorAll('[data-close-modal]').forEach((b) => {
-    b.onclick = () => { state.modal = null; renderModal(); };
-  });
+  document.querySelectorAll('[data-close-modal]').forEach((b) => { b.onclick = () => { state.modal = null; renderModal(); }; });
 
-  // Location modal
   document.querySelector('[data-action="modal-gps"]')?.addEventListener('click', () => requestGps(false));
   document.querySelectorAll('[data-pick-area]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const area = PRESET_AREAS.find((a) => a.id === btn.dataset.pickArea);
-      if (area) {
-        state.location = { lat: area.lat, lng: area.lng, label: isEn() ? area.en : area.zh, isGps: false };
-        state.modal = null;
+      if (!area) return;
+      const label = isEn() ? area.en : area.zh;
+      const isAlreadySelected = !state.location.isGps && state.location.label === label;
+      if (isAlreadySelected) {
+        cancelDistrictSelection();
+      } else {
+        state.location = { lat: area.lat, lng: area.lng, label, isGps: false };
+        if (state.modal === 'location') state.modal = null;
         renderModal();
         loadRestaurants();
       }
@@ -978,17 +1086,13 @@ function bindModalEvents() {
     let deb = null;
     pq.addEventListener('input', (e) => {
       clearTimeout(deb);
-      const val = e.target.value;
       deb = setTimeout(async () => {
-        const res = await searchPlacesFree(val, isEn());
+        const res = await searchPlacesFree(e.target.value, isEn());
         const box = document.getElementById('placeSugBox');
         if (!box) return;
         box.innerHTML = res.map((it, i) => `
           <button type="button" class="list-row" style="width:100%;text-align:left" data-pick-sug="${i}">
-            <div class="list-row-main">
-              <div class="list-row-title">${esc(it.name)}</div>
-              <div class="list-row-sub">${esc(it.subtitle)}</div>
-            </div>
+            <div class="list-row-main"><div class="list-row-title">${esc(it.name)}</div><div class="list-row-sub">${esc(it.subtitle)}</div></div>
           </button>
         `).join('');
         box.querySelectorAll('[data-pick-sug]').forEach((b) => {
@@ -1006,40 +1110,52 @@ function bindModalEvents() {
     });
   }
 
-  // Filter modal
   const slider = document.getElementById('fTimeSlider');
   if (slider) {
     slider.oninput = () => {
+      state.filter.maxTravelMinutes = parseInt(slider.value, 10) || 12;
       const lbl = document.getElementById('fTimeVal');
       if (lbl) lbl.textContent = `${slider.value} ${isEn() ? 'min' : '分鐘'}`;
     };
   }
-  document.querySelectorAll('[data-f-mode]').forEach((b) => {
-    b.onclick = () => {
-      state.filter.travelMode = b.dataset.fMode;
-      renderModal();
-    };
+  const minB = document.getElementById('fMinBudget');
+  const maxB = document.getElementById('fMaxBudget');
+  const syncBudget = () => {
+    if (!minB || !maxB) return;
+    let lo = parseInt(minB.value, 10);
+    let hi = parseInt(maxB.value, 10);
+    if (lo >= hi) { hi = Math.min(BUDGET_MAX_UNLIMITED, lo + BUDGET_STEP_NTD); maxB.value = hi; }
+    state.filter.minBudgetNtd = lo;
+    state.filter.maxBudgetNtd = hi;
+    const lbl = document.getElementById('fBudgetVal');
+    if (lbl) lbl.textContent = formatBudgetRange(lo, hi);
+  };
+  minB?.addEventListener('input', syncBudget);
+  maxB?.addEventListener('input', syncBudget);
+
+  document.querySelectorAll('[data-f-mode]').forEach((b) => { b.onclick = () => { state.filter.travelMode = b.dataset.fMode; renderModal(); }; });
+  document.querySelectorAll('[data-f-cat]').forEach((b) => { b.onclick = () => { state.filter.placeCategory = b.dataset.fCat; renderModal(); }; });
+  document.querySelectorAll('[data-f-sort]').forEach((b) => { b.onclick = () => { state.filter.sortPreset = b.dataset.fSort; renderModal(); }; });
+
+  // Setup wizard navigation
+  document.querySelector('[data-action="setup-prev"]')?.addEventListener('click', () => { state.setupStep = Math.max(0, state.setupStep - 1); renderModal(); });
+  document.querySelector('[data-action="setup-next"]')?.addEventListener('click', () => { state.setupStep += 1; renderModal(); });
+  document.querySelector('[data-action="setup-list"]')?.addEventListener('click', () => { state.modal = null; renderModal(); loadRestaurants(); });
+  document.querySelector('[data-action="setup-draw"]')?.addEventListener('click', async () => {
+    state.modal = null;
+    renderModal();
+    await loadRestaurants();
+    openRandomizer();
+    spinRandomizer();
   });
-  document.querySelectorAll('[data-f-cat]').forEach((b) => {
-    b.onclick = () => {
-      state.filter.placeCategory = b.dataset.fCat;
-      renderModal();
-    };
-  });
-  document.querySelectorAll('[data-f-sort]').forEach((b) => {
-    b.onclick = () => {
-      state.filter.sortPreset = b.dataset.fSort;
-      renderModal();
-    };
-  });
+
   document.querySelector('[data-action="f-reset"]')?.addEventListener('click', () => {
-    state.filter = { query: '', travelMode: 'WALKING', maxTravelMinutes: 12, fuzzyEnabled: true, fuzzyBufferMinutes: 2, placeCategory: 'ALL', onlyOpen: true, sortPreset: 'WEIGHTED' };
+    state.filter = { query: '', travelMode: 'WALKING', maxTravelMinutes: 12, fuzzyEnabled: true, fuzzyBufferMinutes: 2, minBudgetNtd: BUDGET_MIN_BOUND, maxBudgetNtd: BUDGET_MAX_UNLIMITED, placeCategory: 'ALL', onlyOpen: true, sortPreset: 'WEIGHTED' };
     state.modal = null;
     renderModal();
     loadRestaurants();
   });
   document.querySelector('[data-action="f-apply"]')?.addEventListener('click', () => {
-    if (slider) state.filter.maxTravelMinutes = parseInt(slider.value, 10) || 12;
     const fz = document.getElementById('fFuzzyCheck');
     if (fz) state.filter.fuzzyEnabled = fz.checked;
     const op = document.getElementById('fOpenCheck');
@@ -1050,29 +1166,18 @@ function bindModalEvents() {
     loadRestaurants();
   });
 
-  // Peek & Detail
   document.querySelector('[data-action="peek-share"]')?.addEventListener('click', () => sharePlace(state.selectedPlace, state.filter.travelMode));
-  document.querySelector('[data-action="peek-detail"]')?.addEventListener('click', () => {
-    state.detailMode = state.filter.travelMode;
-    state.modal = 'detail';
-    renderModal();
-  });
+  document.querySelector('[data-action="peek-detail"]')?.addEventListener('click', () => { state.detailMode = state.filter.travelMode; state.detailShowHours = false; state.modal = 'detail'; renderModal(); });
   document.querySelector('[data-action="peek-skip"]')?.addEventListener('click', () => skipPlaceForSession(state.selectedPlace));
-  document.querySelectorAll('[data-action="detail-skip"]').forEach((b) => {
-    b.onclick = () => skipPlaceForSession(state.selectedPlace);
-  });
+  document.querySelectorAll('[data-action="detail-skip"]').forEach((b) => { b.onclick = () => skipPlaceForSession(state.selectedPlace); });
   document.querySelector('[data-action="detail-share"]')?.addEventListener('click', () => sharePlace(state.selectedPlace, state.detailMode));
-  document.querySelectorAll('[data-d-mode]').forEach((b) => {
-    b.onclick = () => { state.detailMode = b.dataset.dMode; renderModal(); };
-  });
+  document.querySelectorAll('[data-d-mode]').forEach((b) => { b.onclick = () => { state.detailMode = b.dataset.dMode; renderModal(); }; });
+  document.querySelector('[data-action="toggle-hours"]')?.addEventListener('click', () => { state.detailShowHours = !state.detailShowHours; renderModal(); });
   document.querySelector('[data-copy-addr]')?.addEventListener('click', async (e) => {
     try { await navigator.clipboard.writeText(e.currentTarget.dataset.copyAddr); showToast(T().copied); } catch {}
   });
 
-  // Randomizer
-  document.querySelectorAll('[data-rand-w]').forEach((b) => {
-    b.onclick = () => { state.rand.weighted = b.dataset.randW === '1'; renderModal(); };
-  });
+  document.querySelectorAll('[data-rand-w]').forEach((b) => { b.onclick = () => { state.rand.weighted = b.dataset.randW === '1'; renderModal(); }; });
   document.querySelector('[data-action="rand-spin"]')?.addEventListener('click', spinRandomizer);
   document.querySelector('[data-action="rand-skip"]')?.addEventListener('click', () => {
     if (state.rand.winner) state.rand.skippedIds.add(state.rand.winner.id);
@@ -1085,13 +1190,13 @@ function bindModalEvents() {
     if (state.rand.winner) {
       state.selectedPlace = state.rand.winner;
       state.detailMode = state.filter.travelMode;
+      state.detailShowHours = false;
       state.modal = 'detail';
       renderModal();
     }
   });
 }
 
-// --- Boot ---
 async function boot() {
   applyTheme();
   if (window.matchMedia) {
@@ -1106,7 +1211,6 @@ async function boot() {
   renderApp();
   loadRestaurants();
   getOvertureMeta().then((m) => { state.overtureMeta = m; if (state.tab === 'settings') renderApp(); });
-  // Silently try high-accuracy GPS so distances reflect user's real position without disturbing browsing
   requestGps(true);
 }
 
