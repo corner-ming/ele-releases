@@ -80,6 +80,24 @@ async function ensureTileIndex() {
   return tileIndexPromise;
 }
 
+const EXCLUDED_OVERTURE_CATS = [
+  'public_transit', 'bus_station', 'train_station', 'parking', 'hotel', 'motel', 'hostel',
+  'lodging', 'bed_and_breakfast', 'hospital', 'clinic', 'pharmacy', 'school', 'bank',
+  'gas_station', 'real_estate', 'beauty', 'salon', 'liquor_store', 'wine_shop',
+  'supermarket', 'grocery', 'internet_cafe', 'cyber_cafe', 'gaming_cafe', 'karaoke', 'ktv'
+];
+
+const BAD_REAL_PHOTO_HINTS = [
+  'yahoo_default_logo', 'default_logo', 'fb_icon', 'no-image', 'noimage',
+  'placeholder', 'avatar', 'favicon', 'wretch.cc', 's.yimg.com/cv/apiv2/social/images/yahoo_default'
+];
+
+function isUsableRealPhotoUrl(url) {
+  if (!url || typeof url !== 'string' || !url.startsWith('https://')) return false;
+  const low = url.toLowerCase();
+  return !BAD_REAL_PHOTO_HINTS.some((h) => low.includes(h));
+}
+
 export async function fetchOvertureNearby(origin, radiusMeters, limit = 120) {
   const indexSet = await ensureTileIndex();
   if (!indexSet.size) return [];
@@ -120,13 +138,15 @@ export async function fetchOvertureNearby(origin, radiusMeters, limit = 120) {
   for (const arr of tiles) {
     for (const row of arr) {
       const [id, rawName, cat, tax, lat, lng, address = '', phone = '', website = '', realPhoto = ''] = row;
+      const rawCat = `${cat || ''} ${tax || ''}`.toLowerCase();
+      if (EXCLUDED_OVERTURE_CATS.some((ex) => rawCat.includes(ex))) continue;
       const dist = haversineMeters(origin.lat, origin.lng, lat, lng);
       if (dist > radiusMeters) continue;
       const mappedCat = mapOvertureCategoryZh(rawName, cat, tax);
       const tags = [cat, tax].filter(Boolean).map((t) => String(t).replace(/_/g, ' '));
       const resId = `ov_${id}`;
       const fallback = cuisinePhotoFor(rawName, mappedCat, tags, resId);
-      const hasReal = typeof realPhoto === 'string' && realPhoto.startsWith('https://');
+      const hasReal = isUsableRealPhotoUrl(realPhoto);
       const photo = hasReal ? realPhoto : fallback;
       hits.push({
         id: resId,
@@ -222,7 +242,7 @@ export async function fetchOsmNearby(origin, radiusMeters) {
         const id = `osm_${el.type || 'n'}_${el.id}`;
         const fallback = cuisinePhotoFor(name, category, cTags, id);
         let directImg = null;
-        if (tags.image && String(tags.image).startsWith('https://')) {
+        if (isUsableRealPhotoUrl(tags.image)) {
           directImg = tags.image;
         } else if (tags.wikimedia_commons && /^File:/i.test(tags.wikimedia_commons)) {
           const fn = String(tags.wikimedia_commons).replace(/^File:/i, '').trim().replace(/ /g, '_');
@@ -396,8 +416,28 @@ function extractCoreShopName(rawName) {
     .trim();
 }
 
+const WIKI_FOOD_KEYWORDS = [
+  '餐', '店', '茶', '咖啡', '飲', '麵', '飯', '鍋', '餅', '冰', '燒', '烤',
+  '料理', '小吃', '烘焙', '甜點', '連鎖', '美食', '酒', '壽司', '漢堡', '披薩',
+  '便當', '牛排', '蛋糕', '麵包', 'restaurant', 'cafe', 'coffee', 'tea',
+  'bakery', 'food', 'chain', 'noodle', 'sushi', 'burger', 'pizza', 'dining',
+  'bistro', 'dessert'
+];
+
+function isFoodRelatedWikiExtract(extract) {
+  if (!extract || typeof extract !== 'string') return false;
+  const low = extract.toLowerCase();
+  return WIKI_FOOD_KEYWORDS.some((kw) => low.includes(kw));
+}
+
+function normalizeMatchText(str) {
+  return String(str || '').toLowerCase().replace(/[\s\-–—·•|/_,.;:()\[\]【】「」『』]/g, '');
+}
+
 async function fetchCommonsBitmapPhoto(core) {
   if (core.length < 3 || core.length > 24) return null;
+  const coreNorm = normalizeMatchText(core);
+  if (coreNorm.length < 3) return null;
   try {
     const q = `"${core}" filetype:bitmap`;
     const url = `https://commons.wikimedia.org/w/api.php?action=query&origin=*&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(q)}&gsrlimit=4&prop=imageinfo&iiprop=url|mime&iiurlwidth=640&format=json`;
@@ -406,6 +446,8 @@ async function fetchCommonsBitmapPhoto(core) {
     const data = await resp.json();
     const pages = Object.values(data?.query?.pages || {});
     for (const p of pages) {
+      const titleNorm = normalizeMatchText(String(p?.title || '').replace(/^File:/i, ''));
+      if (!titleNorm.includes(coreNorm)) continue;
       const ii = p?.imageinfo?.[0];
       if (!ii || !/^image\/(jpeg|png|webp)$/i.test(ii.mime || '')) continue;
       if (isUsableWikiPhoto(ii.thumburl)) return ii.thumburl;
@@ -421,7 +463,7 @@ export async function resolveWikimediaPhoto(rawName) {
   if (wikiPhotoCache.has(core)) return wikiPhotoCache.get(core);
   let found = null;
   try {
-    const url = `https://zh.wikipedia.org/w/api.php?action=query&origin=*&titles=${encodeURIComponent(core)}&redirects=1&prop=pageimages&pithumbsize=640&format=json`;
+    const url = `https://zh.wikipedia.org/w/api.php?action=query&origin=*&titles=${encodeURIComponent(core)}&redirects=1&prop=pageimages|extracts&exintro=1&exchars=180&explaintext=1&pithumbsize=640&format=json`;
     const resp = await fetch(url);
     if (resp.ok) {
       const data = await resp.json();
@@ -429,7 +471,7 @@ export async function resolveWikimediaPhoto(rawName) {
       for (const [k, p] of Object.entries(pages)) {
         if (k === '-1') continue;
         const src = p?.thumbnail?.source;
-        if (isUsableWikiPhoto(src)) { found = src; break; }
+        if (isUsableWikiPhoto(src) && isFoodRelatedWikiExtract(p?.extract)) { found = src; break; }
       }
     }
   } catch { /* fallback to Commons */ }
@@ -462,9 +504,9 @@ export async function resolveBatchPhotos(places, maxWaitMs = 1300) {
 
   const work = (async () => {
     const unmatched = new Set(cores);
-    // 1. Single batch Wikipedia lookup (up to 24 titles in one CORS request)
+    // 1. Single batch Wikipedia lookup (up to 24 titles in one CORS request, verified food-related)
     try {
-      const url = `https://zh.wikipedia.org/w/api.php?action=query&origin=*&titles=${encodeURIComponent(cores.join('|'))}&redirects=1&prop=pageimages&pithumbsize=640&format=json`;
+      const url = `https://zh.wikipedia.org/w/api.php?action=query&origin=*&titles=${encodeURIComponent(cores.join('|'))}&redirects=1&prop=pageimages|extracts&exintro=1&exchars=180&explaintext=1&pithumbsize=640&format=json`;
       const resp = await fetch(url);
       if (resp.ok) {
         const data = await resp.json();
@@ -476,7 +518,7 @@ export async function resolveBatchPhotos(places, maxWaitMs = 1300) {
         for (const [k, p] of Object.entries(data?.query?.pages || {})) {
           if (k === '-1' || !p?.title) continue;
           const src = p?.thumbnail?.source;
-          if (isUsableWikiPhoto(src)) thumbByTitle.set(p.title, src);
+          if (isUsableWikiPhoto(src) && isFoodRelatedWikiExtract(p?.extract)) thumbByTitle.set(p.title, src);
         }
         for (const core of cores) {
           let title = normMap.get(core) || core;
@@ -529,4 +571,9 @@ export function buildMapsNavigationUrl(r, modeId) {
 export function buildMapsViewUrl(r) {
   if (r.googleMapsUri) return r.googleMapsUri;
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${r.name} ${r.address || ''}`.trim())}`;
+}
+
+export function buildGooglePhotoSearchUrl(r) {
+  const q = `${r.name} ${r.shortAddress || '台灣'}`.trim();
+  return `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(q)}`;
 }
