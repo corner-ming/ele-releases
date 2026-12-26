@@ -739,6 +739,42 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   word-break: break-word;
 }
 
+.editorial-tile {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px;
+  text-align: center;
+  border-radius: inherit;
+}
+
+.editorial-mono {
+  font-family: var(--font-serif);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+
+.editorial-tile.is-compact .editorial-mono { font-size: 24px; }
+.editorial-tile.is-hero .editorial-mono { font-size: 56px; }
+
+.editorial-cat {
+  font-size: 10.5px;
+  font-weight: 600;
+  opacity: 0.68;
+  letter-spacing: 0.03em;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.editorial-tile.is-hero .editorial-cat { font-size: 13px; margin-top: 4px; }
+
 .score-badge {
   position: absolute;
   top: 7px;
